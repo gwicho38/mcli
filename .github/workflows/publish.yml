@@ -60,9 +60,12 @@ jobs:
           isort --check-only src/
 
       - name: Run tests
+        # Same single coverage config as ci.yml (#269).
+        env:
+          COVERAGE_RCFILE: ${{ github.workspace }}/pyproject.toml
         run: |
           . .venv/bin/activate
-          pytest tests/ -v --cov=src/mcli --cov-report=xml --cov-report=term
+          pytest tests/ -v --cov=src/mcli --cov-config=pyproject.toml --cov-report=xml --cov-report=term
 
       - name: Upload coverage
         if: matrix.python-version == '3.11'

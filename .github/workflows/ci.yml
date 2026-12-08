@@ -150,8 +150,13 @@ jobs:
       continue-on-error: ${{ matrix.python-version == '3.12' }}
 
     - name: Run Python tests with coverage
+      # One coverage config for every process. Test subprocesses run from temp
+      # dirs; without an absolute rcfile they fall back to coverage defaults
+      # (no branch data) and the combine step fails with DataError (#269).
+      env:
+        COVERAGE_RCFILE: ${{ github.workspace }}/pyproject.toml
       run: |
-        python -m pytest tests/ -v --tb=short --cov=src/mcli --cov-report=xml --cov-report=term-missing
+        python -m pytest tests/ -v --tb=short --cov=src/mcli --cov-config=pyproject.toml --cov-report=xml --cov-report=term-missing
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v4

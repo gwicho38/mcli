@@ -94,7 +94,7 @@ jobs:
           eval "$(pyenv init --path)" 2>/dev/null || true
           eval "$(pyenv init -)" 2>/dev/null || true
           source .venv/bin/activate
-          pytest tests/ -v --cov=src/mcli --cov-report=xml --cov-report=term || true
+          COVERAGE_RCFILE="$PWD/pyproject.toml" pytest tests/ -v --cov=src/mcli --cov-config=pyproject.toml --cov-report=xml --cov-report=term || true
 
   # Job 2: Build package on self-hosted runner
   build:
