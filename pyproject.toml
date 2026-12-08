@@ -360,8 +360,10 @@ show_missing = true
 precision = 2
 skip_covered = false
 skip_empty = false
-# Fail if coverage is below threshold
-fail_under = 50.0
+# Fail if coverage is below threshold. Until #269 setup.cfg's [coverage:*]
+# sections shadowed this file in CI, so 50 was never enforced; measured total
+# with branch coverage was 29.86% (2026-12-08). Ratchet: raise, never lower.
+fail_under = 29.0
 
 [tool.coverage.html]
 directory = "htmlcov"
