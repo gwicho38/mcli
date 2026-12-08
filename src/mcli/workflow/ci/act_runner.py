@@ -12,7 +12,7 @@ import time
 from enum import Enum
 from pathlib import Path
 
-from mcli.lib.constants import ActOutputMarkers
+from mcli.lib.constants import ActOutputMarkers, NativeGateProbe
 from mcli.workflow.ci.act_lock import LOCK_TIMEOUT_ENV, act_lock, resolve_timeout
 
 # Docker Hub returns these when the unauthenticated image-pull rate limit is hit.
@@ -141,14 +141,29 @@ _NATIVE_GATE = "ci-native"
 
 
 def native_gate_available() -> bool:
-    """True if the repo defines a `make ci-native` target (preferred over act)."""
+    """True if the repo defines a `make ci-native` target (preferred over act).
+
+    Reads make's rule database instead of a dry run: `make -n ci-native` still
+    EXECUTES every recipe line that contains $(MAKE). A gate wrapped as
+    `lock-holder -- $(MAKE) steps` then really starts, blocks on its lock, hits
+    the timeout, is reported as "no native gate" and leaves an orphan behind.
+    """
     try:
         proc = subprocess.run(
-            ["make", "-n", _NATIVE_GATE], capture_output=True, text=True, timeout=30
+            ["make", NativeGateProbe.MAKE_DB_FLAGS, NativeGateProbe.PROBE_GOAL],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
-        return proc.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
+    previous = ""
+    for line in proc.stdout.splitlines():
+        is_rule = line.startswith(f"{_NATIVE_GATE}:") and not line.startswith(f"{_NATIVE_GATE}:=")
+        if is_rule and previous != NativeGateProbe.NOT_A_TARGET:
+            return True
+        previous = line
+    return False
 
 
 def run_native() -> PreflightResult:

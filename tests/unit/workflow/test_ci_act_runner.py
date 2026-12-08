@@ -443,14 +443,44 @@ class TestRunActDockerRateLimit:
 
 
 class TestNativeGate:
-    def test_available_true_on_exit0(self):
-        with patch("subprocess.run", return_value=_cp(0)):
+    def test_available_true_when_the_database_lists_the_target(self):
+        # The probe goal never exists, so make exits 1 or 2 even when it works.
+        db = "# Files\nci-native: ci-env\n\tmake ci-native-steps\n"
+        with patch("subprocess.run", return_value=_cp(2, db)):
             assert native_gate_available() is True
 
     def test_available_false_when_target_missing(self):
-        # `make -n ci-native` exits 2 when the target doesn't exist.
-        with patch("subprocess.run", return_value=_cp(2)):
+        with patch("subprocess.run", return_value=_cp(2, "# Files\nother:\n")):
             assert native_gate_available() is False
+
+    def test_a_prerequisite_without_a_rule_is_not_a_gate(self):
+        db = "# Not a target:\nci-native:\n#  Implicit rule search has not been done.\n"
+        with patch("subprocess.run", return_value=_cp(2, db)):
+            assert native_gate_available() is False
+
+    def test_available_does_not_execute_a_make_recipe(self, tmp_path, monkeypatch):
+        # `make -n` still EXECUTES recipe lines that contain $(MAKE). EV_Outlet's
+        # ci-native is `flutter_shards.py exclusive -- $(MAKE) ci-native-steps`,
+        # so the probe started a real gate that blocked on the machine lock, hit
+        # the 30 s timeout, reported "no native gate" and fell back to a 4-shard
+        # act run beside the native ones; the probe's child was left orphaned.
+        marker = tmp_path / "recipe-ran"
+        (tmp_path / "Makefile").write_text(
+            f"ci-native:\n\ttouch {marker} && $(MAKE) --no-print-directory steps\n"
+            "steps:\n\t@true\n"
+        )
+        monkeypatch.chdir(tmp_path)
+        assert native_gate_available() is True
+        assert not marker.exists()
+
+    def test_available_false_for_a_real_makefile_without_the_target(self, tmp_path, monkeypatch):
+        (tmp_path / "Makefile").write_text("other:\n\t@true\n")
+        monkeypatch.chdir(tmp_path)
+        assert native_gate_available() is False
+
+    def test_available_false_without_a_makefile(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        assert native_gate_available() is False
 
     def test_available_false_when_make_missing(self):
         with patch("subprocess.run", side_effect=FileNotFoundError()):

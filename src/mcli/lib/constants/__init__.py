@@ -30,6 +30,7 @@ from .defaults import (
     IpfsDefaults,
     Languages,
     LogLevels,
+    NativeGateProbe,
     ServiceDefaults,
     Shells,
     Timeouts,
@@ -116,6 +117,7 @@ __all__ = [
     "IpfsDefaults",
     "ImportDefaults",
     "ActOutputMarkers",
+    "NativeGateProbe",
     # Commands
     "CommandKeys",
     "CommandGroups",
