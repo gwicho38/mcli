@@ -186,6 +186,17 @@ class ActOutputMarkers:
     )
 
 
+class NativeGateProbe:
+    """How `mcli ci preflight` finds a repo's `make ci-native` without running it."""
+
+    # Print make's rule database (-p) for a goal no Makefile defines, without
+    # built-in rules (-rR) or building anything (-q).
+    MAKE_DB_FLAGS = "-pRrq"
+    PROBE_GOAL = ".mcli-ci-no-such-target"
+    # make's marker above a name that is only ever a prerequisite (no rule).
+    NOT_A_TARGET = "# Not a target:"
+
+
 class ImportDefaults:
     """Import command default values."""
 
