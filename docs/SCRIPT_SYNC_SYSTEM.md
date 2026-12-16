@@ -80,6 +80,8 @@ Extracted metadata:
 - `tags` - Categories/tags (comma-separated)
 - `shell` - Shell type for shell scripts
 
+A Python workflow installs a `tool:` token before library packages. A bare package name, including `gallery-dl`, stays a library.
+
 ### 3. **Hash-Based Change Detection**
 
 Uses SHA256 hashing to detect when scripts have changed:
