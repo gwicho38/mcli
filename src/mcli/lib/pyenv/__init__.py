@@ -19,6 +19,15 @@ Usage:
 
 from .deps import DependencyChecker
 from .manager import PyEnvManager
+from .requires import build_bootstrap_plan
+from .shell_tools import execute_tool_items, prepend_bootstrap_path
 from .venv import VenvManager
 
-__all__ = ["PyEnvManager", "VenvManager", "DependencyChecker"]
+__all__ = [
+    "PyEnvManager",
+    "VenvManager",
+    "DependencyChecker",
+    "build_bootstrap_plan",
+    "execute_tool_items",
+    "prepend_bootstrap_path",
+]

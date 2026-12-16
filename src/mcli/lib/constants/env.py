@@ -66,8 +66,14 @@ class EnvVars:
     GITHUB_ACTIONS = "GITHUB_ACTIONS"
     GITHUB_TOKEN = "GITHUB_TOKEN"
 
-    # Python environment management
-    MCLI_AUTO_INSTALL_DEPS = "MCLI_AUTO_INSTALL_DEPS"  # Auto-install without prompt
+    # Python environment management.
+    # Installers read this with os.getenv. They do not read Settings.
+    # Settings defaults to false and would turn installs off.
+    # Unset, true, 1, and yes install shell tools with no prompt.
+    # 0, false, and no do not install without a yes.
+    # On a non-TTY that is an error before the script.
+    # On a TTY the confirm default is no, and no is the same error.
+    MCLI_AUTO_INSTALL_DEPS = "MCLI_AUTO_INSTALL_DEPS"
     MCLI_USE_SYSTEM_PYTHON = "MCLI_USE_SYSTEM_PYTHON"  # Skip venv detection
     MCLI_VENV_PATH = "MCLI_VENV_PATH"  # Override venv path
 

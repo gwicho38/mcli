@@ -11,6 +11,7 @@ from typing import Dict, List, Tuple
 
 from mcli.lib.constants import VenvMessages
 from mcli.lib.logger import get_logger
+from mcli.lib.pyenv.requires import normalize_package_name
 
 logger = get_logger(__name__)
 
@@ -188,7 +189,7 @@ class DependencyChecker:
         Returns:
             Normalized package name (lowercase, hyphens/underscores normalized).
         """
-        return re.sub(r"[-_.]+", "-", name).lower()
+        return normalize_package_name(name)
 
     def _check_version_constraint(self, pkg_spec: str, installed_version: str) -> bool:
         """Check if installed version satisfies the constraint.
