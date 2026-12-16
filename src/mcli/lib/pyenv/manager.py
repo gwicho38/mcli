@@ -273,6 +273,7 @@ class PyEnvManager:
         script_path: Path,
         args: list[str],
         env: Optional[dict[str, str]] = None,
+        prepend_path: str | None = None,
     ) -> subprocess.CompletedProcess:
         """Execute a Python script in the resolved virtual environment.
 
@@ -282,7 +283,8 @@ class PyEnvManager:
         Args:
             script_path: Path to the Python script.
             args: Command line arguments for the script.
-            env: Additional environment variables.
+            env: Additional environment variables. PATH is not applied.
+            prepend_path: Directory placed in front of the venv bin on PATH.
 
         Returns:
             CompletedProcess with the execution results.
@@ -295,9 +297,14 @@ class PyEnvManager:
         else:
             exec_env = os.environ.copy()
 
-        # Merge additional env vars
+        if prepend_path:
+            current = exec_env.get("PATH", "")
+            prefix = f"{prepend_path}{os.pathsep}{current}" if current else prepend_path
+            exec_env["PATH"] = prefix
+
+        # PATH in env would replace the venv bin. Drop it.
         if env:
-            exec_env.update(env)
+            exec_env.update({key: value for key, value in env.items() if key != "PATH"})
 
         python_exe = self.get_python_executable()
         cmd = [str(python_exe), str(script_path)] + args

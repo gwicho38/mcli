@@ -780,6 +780,236 @@ class TestPythonLibraryPlan:
         assert captured["packages"] == ["click"]
 
 
+def _python_workflow(directory: Path, name: str, requires: str, body: str) -> Path:
+    """Write a Python workflow whose @requires line is the case under test."""
+    path = directory / f"{name}.py"
+    path.write_text(
+        "#!/usr/bin/env python3\n"
+        f"# @description: test {name}\n"
+        f"# @requires: {requires}\n"
+        f"{body}\n"
+    )
+    return path
+
+
+def _invoke_workflow(workflows: Path, script: Path):
+    """Load the workflow the way mcli does and invoke it once."""
+    import click
+    from click.testing import CliRunner
+
+    from mcli.lib.script_loader import ScriptLoader
+
+    command = ScriptLoader(workflows).load_command(script)
+    assert command is not None
+
+    @click.group()
+    def cli():
+        pass
+
+    cli.add_command(command)
+    return CliRunner().invoke(cli, [script.stem])
+
+
+def _quiet_python_env(monkeypatch):
+    """Use system Python and allow an install without a prompt."""
+    monkeypatch.setenv("MCLI_USE_SYSTEM_PYTHON", "true")
+    monkeypatch.setenv("MCLI_AUTO_INSTALL_DEPS", "1")
+    monkeypatch.delenv("MCLI_VENV_PATH", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+
+
+def _record_uv(monkeypatch, tool_result=0):
+    """Record uv commands. A workflow script still runs with the real subprocess."""
+    import subprocess
+
+    tool_calls = []
+    pip_calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kwargs):
+        argv = list(cmd)
+        if argv[:3] == ["uv", "tool", "install"]:
+            tool_calls.append(argv)
+            return subprocess.CompletedProcess(argv, tool_result, "", "no such package")
+        if argv[:4] == ["uv", "tool", "dir", "--bin"]:
+            tool_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "/opt/uv-bin\n", "")
+        if argv[:3] == ["uv", "pip", "list"]:
+            pip_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "click==8.1.7\n", "")
+        if argv[:3] == ["uv", "pip", "install"]:
+            pip_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv and argv[0] == "uv":
+            raise AssertionError(argv)
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        "mcli.lib.pyenv.shell_tools.shutil.which",
+        lambda name, path=None: None,
+    )
+    return tool_calls, pip_calls
+
+
+def _legacy_dep_calls(monkeypatch):
+    """Record check_and_install_deps. The loader must not use it for tools."""
+    from mcli.lib.pyenv.manager import PyEnvManager
+
+    calls = []
+    original = PyEnvManager.check_and_install_deps
+
+    def spy(self, requires, script_name, auto_install=False):
+        calls.append(list(requires))
+        return original(self, requires, script_name, auto_install=auto_install)
+
+    monkeypatch.setattr(PyEnvManager, "check_and_install_deps", spy)
+    return calls
+
+
+class TestPythonWorkflowTools:
+    """A Python workflow installs tool: tokens and does not install a rejection."""
+
+    def setup_method(self):
+        """Create an empty workflow directory."""
+        self.workflows = Path(tempfile.mkdtemp()) / "workflows"
+        self.workflows.mkdir()
+        self.marker = self.workflows / "ran.txt"
+
+    def teardown_method(self):
+        """Remove the workflow directory."""
+        import shutil
+
+        shutil.rmtree(self.workflows.parent, ignore_errors=True)
+
+    def _ran_body(self) -> str:
+        return "from pathlib import Path\n" f"Path({str(self.marker)!r}).write_text('ran')\n"
+
+    def test_rejected_sibling_does_not_call_uv_tool_install(self, monkeypatch):
+        """A rejected token blocks uv tool install, including a tool: sibling."""
+        _quiet_python_env(monkeypatch)
+        tool_calls, pip_calls = _record_uv(monkeypatch)
+        legacy = _legacy_dep_calls(monkeypatch)
+        script = _python_workflow(
+            self.workflows,
+            "report",
+            "tool:gallery-dl, nota:leftpad",
+            self._ran_body(),
+        )
+
+        result = _invoke_workflow(self.workflows, script)
+
+        assert result.exit_code != 0
+        assert tool_calls == []
+        assert pip_calls == []
+        assert legacy == []
+        assert not self.marker.exists()
+
+    def test_failed_tool_install_does_not_call_uv_pip_install(self, monkeypatch):
+        """uv tool install failure exits before uv pip install and the script."""
+        _quiet_python_env(monkeypatch)
+        tool_calls, pip_calls = _record_uv(monkeypatch, tool_result=1)
+        script = _python_workflow(
+            self.workflows,
+            "report",
+            "tool:gallery-dl",
+            self._ran_body(),
+        )
+
+        result = _invoke_workflow(self.workflows, script)
+        pip_installs = [cmd for cmd in pip_calls if cmd[:3] == ["uv", "pip", "install"]]
+
+        assert result.exit_code != 0
+        assert tool_calls == [["uv", "tool", "install", "gallery-dl"]]
+        assert pip_installs == []
+        assert not self.marker.exists()
+
+    def test_bare_gallery_dl_is_not_passed_to_uv_tool_install(self, monkeypatch):
+        """gallery-dl on a Python command is a library spec, not uv tool install."""
+        _quiet_python_env(monkeypatch)
+        tool_calls, pip_calls = _record_uv(monkeypatch)
+        legacy = _legacy_dep_calls(monkeypatch)
+        script = _python_workflow(
+            self.workflows,
+            "report",
+            "gallery-dl",
+            self._ran_body(),
+        )
+
+        result = _invoke_workflow(self.workflows, script)
+        tool_installs = [cmd for cmd in tool_calls if cmd[:3] == ["uv", "tool", "install"]]
+        pip_installs = [cmd for cmd in pip_calls if cmd[:3] == ["uv", "pip", "install"]]
+
+        assert result.exit_code == 0
+        assert tool_installs == []
+        assert legacy == []
+        assert any("gallery-dl" in cmd for cmd in pip_installs)
+        assert self.marker.exists()
+
+    def test_installed_tool_bin_is_prepended_for_the_script(self, monkeypatch):
+        """The uv tool bin is the first PATH entry when the script runs."""
+        _quiet_python_env(monkeypatch)
+        tool_calls, _pip_calls = _record_uv(monkeypatch)
+        script = _python_workflow(
+            self.workflows,
+            "report",
+            "tool:gallery-dl",
+            "import os\nprint(os.environ['PATH'])\n",
+        )
+
+        result = _invoke_workflow(self.workflows, script)
+
+        assert tool_calls[0] == ["uv", "tool", "install", "gallery-dl"]
+        assert result.exit_code == 0
+        path_line = next(line for line in result.output.splitlines() if "/opt/uv-bin" in line)
+        assert path_line.split(os.pathsep)[0] == "/opt/uv-bin"
+
+
+class TestExecuteInVenvPrependPath:
+    """prepend_path is in front of the venv bin and a caller PATH is ignored."""
+
+    def test_prepend_path_puts_tool_bin_before_the_venv_bin(self, monkeypatch, tmp_path):
+        """PATH is tool bin, then venv bin, then the original PATH."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        venv = tmp_path / "venv"
+        bin_name = "Scripts" if sys.platform == "win32" else "bin"
+        bin_dir = venv / bin_name
+        bin_dir.mkdir(parents=True)
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.setenv("PATH", "/usr/bin")
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+        seen = {}
+
+        def fake_run(cmd, env=None, **kwargs):
+            import subprocess
+
+            seen["env"] = dict(env or {})
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr("mcli.lib.pyenv.manager.subprocess.run", fake_run)
+        script = tmp_path / "job.py"
+        script.write_text("print('ok')\n")
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        manager.execute_in_venv(
+            script,
+            [],
+            env={"MCLI_COMMAND": "job", "PATH": "/evil"},
+            prepend_path="/opt/uv-bin",
+        )
+
+        parts = seen["env"]["PATH"].split(os.pathsep)
+        assert parts[0] == "/opt/uv-bin"
+        assert parts[1] == str(bin_dir)
+        assert "/usr/bin" in parts
+        assert "/evil" not in parts
+        assert seen["env"]["MCLI_COMMAND"] == "job"
+        assert seen["env"]["VIRTUAL_ENV"] == str(venv)
+
+
 class TestPyEnvIntegration:
     """Integration tests for pyenv module."""
 

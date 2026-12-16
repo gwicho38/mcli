@@ -28,10 +28,20 @@ from typing import Any, Optional
 
 import click
 
-from mcli.lib.constants import FileNames
+from mcli.lib.constants import FileNames, VenvMessages
 from mcli.lib.logger.logger import get_logger, register_subprocess
 from mcli.lib.pyenv import PyEnvManager
-from mcli.lib.pyenv.shell_tools import ToolInstallError, prepare_shell_environment
+from mcli.lib.pyenv.requires import (
+    REASON_BAD_SPEC,
+    REASON_UNKNOWN_PREFIX,
+    REASON_UNSAFE,
+    build_bootstrap_plan,
+)
+from mcli.lib.pyenv.shell_tools import (
+    ToolInstallError,
+    execute_tool_items,
+    prepare_shell_environment,
+)
 
 logger = get_logger(__name__)
 
@@ -523,15 +533,37 @@ class ScriptLoader:
         @click.pass_context
         def python_venv_command(ctx: click.Context, args: tuple[str, ...]) -> None:
             """Execute Python script with dependencies in venv."""
+            workspace_dir = script_path.parent
+            env_manager = PyEnvManager(workspace_dir=workspace_dir)
+            plan = build_bootstrap_plan(requires, command_name=name, language="python")
+            if plan.rejected:
+                reject_text = {
+                    REASON_UNSAFE: VenvMessages.REJECT_REASON_UNSAFE,
+                    REASON_BAD_SPEC: VenvMessages.REJECT_REASON_BAD_SPEC,
+                    REASON_UNKNOWN_PREFIX: VenvMessages.REJECT_REASON_UNKNOWN_PREFIX,
+                }
+                for item in plan.rejected:
+                    reason = reject_text.get(item.reason, item.reason)
+                    click.echo(
+                        VenvMessages.REQUIREMENT_REJECTED.format(token=item.token, reason=reason),
+                        err=True,
+                    )
+                ctx.exit(1)
+
             try:
-                # Get workspace directory from script location
-                workspace_dir = script_path.parent
+                _, tool_bin = execute_tool_items(plan.tools, os.environ)
+            except ToolInstallError as exc:
+                click.echo(str(exc), err=True)
+                ctx.exit(1)
 
-                # Initialize environment manager
-                env_manager = PyEnvManager(workspace_dir=workspace_dir)
-
-                # Check and install dependencies
-                if not env_manager.check_and_install_deps(requires, name):
+            try:
+                specs = [item.spec for item in plan.libraries if item.spec]
+                installed, _ = env_manager.execute_library_items(
+                    specs,
+                    name,
+                    seed_base=True,
+                )
+                if not installed:
                     click.echo("Dependency installation cancelled or failed.", err=True)
                     ctx.exit(1)
                     return
@@ -542,6 +574,7 @@ class ScriptLoader:
                     script_path,
                     list(args),
                     env={"MCLI_COMMAND": name},
+                    prepend_path=tool_bin,
                 )
 
                 # Only echo captured output (non-TTY mode)
