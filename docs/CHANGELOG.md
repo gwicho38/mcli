@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A shell workflow installs its own Python CLI when `@requires` names that command and the command is not on PATH. `gallery_dl` installs `gallery-dl`. System tools and prose in `@requires` are left as they are.
+
 ## [8.0.8] - 2026-01-21
 
 ### Changed

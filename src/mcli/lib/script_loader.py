@@ -31,6 +31,7 @@ import click
 from mcli.lib.constants import FileNames
 from mcli.lib.logger.logger import get_logger, register_subprocess
 from mcli.lib.pyenv import PyEnvManager
+from mcli.lib.pyenv.shell_tools import ToolInstallError, prepare_shell_environment
 
 logger = get_logger(__name__)
 
@@ -588,6 +589,13 @@ class ScriptLoader:
         def shell_command(ctx: click.Context, args: tuple[str, ...]) -> None:
             """Execute shell script command."""
             try:
+                env = prepare_shell_environment(name, metadata.get("requires") or [])
+            except ToolInstallError as exc:
+                click.echo(str(exc), err=True)
+                ctx.exit(1)
+
+            env["MCLI_COMMAND"] = name
+            try:
                 # Make script executable if not already
                 script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
 
@@ -603,7 +611,7 @@ class ScriptLoader:
                     # Intentionally no timeout — user-invoked scripts may be long-running
                     process = subprocess.Popen(
                         [str(script_path)] + list(args),
-                        env={**os.environ, "MCLI_COMMAND": name},
+                        env=env,
                     )
                     register_subprocess(process)
                     returncode = process.wait()
@@ -615,7 +623,7 @@ class ScriptLoader:
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         text=True,
-                        env={**os.environ, "MCLI_COMMAND": name},
+                        env=env,
                     )
                     register_subprocess(process)
                     stdout, stderr = process.communicate()
