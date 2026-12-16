@@ -485,6 +485,261 @@ class TestCheckAndInstallDeps:
                     assert "click" in installed_arg
 
 
+def _system_python_non_tty(monkeypatch):
+    """Use system Python and a non-TTY so install does not create a venv."""
+    monkeypatch.setenv("MCLI_USE_SYSTEM_PYTHON", "true")
+    monkeypatch.delenv("MCLI_VENV_PATH", raising=False)
+    monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+
+def _record_missing_install(monkeypatch):
+    """Record install_packages. Do not mock parse_requires or classification."""
+    captured = {}
+
+    def fake_check(self, packages):
+        return [], list(packages)
+
+    def fake_install(self, packages, venv_path):
+        captured["packages"] = list(packages)
+        return True
+
+    monkeypatch.setattr(
+        "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+        fake_check,
+    )
+    monkeypatch.setattr(
+        "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+        fake_install,
+    )
+    return captured
+
+
+class TestPythonLibraryPlan:
+    """Python @requires reaches uv pip only when the plan says library."""
+
+    def test_pip_prefix_installs_the_remainder(self, monkeypatch, tmp_path):
+        """pip:requests is installed as requests, not as the prefixed token."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        captured = _record_missing_install(monkeypatch)
+        _system_python_non_tty(monkeypatch)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        assert manager.check_and_install_deps(["pip:requests"], "report") is True
+
+        packages = captured["packages"]
+        assert "requests" in packages
+        assert "pip:requests" not in packages
+        assert "click" in packages
+
+    def test_unmanaged_tokens_are_absent_from_install(self, monkeypatch, tmp_path):
+        """npm:, sys:, and prose are not installed. A bare name still is."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        captured = _record_missing_install(monkeypatch)
+        _system_python_non_tty(monkeypatch)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+        requires = ["requests", "jq", "npm:webpack", "sys:ghostscript", "port number"]
+
+        assert manager.check_and_install_deps(requires, "report") is True
+
+        packages = captured["packages"]
+        assert "requests" in packages
+        assert "jq" in packages
+        assert "npm:webpack" not in packages
+        assert "sys:ghostscript" not in packages
+        assert "port number" not in packages
+
+    @pytest.mark.parametrize(
+        "token",
+        [
+            "https://evil.example/pkg.whl",
+            "nota:leftpad",
+            "requests|curl",
+        ],
+    )
+    def test_rejected_token_does_not_install_a_sibling(self, monkeypatch, tmp_path, token):
+        """A URL, unknown prefix, or argv metacharacter blocks the whole install."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        captured = _record_missing_install(monkeypatch)
+        _system_python_non_tty(monkeypatch)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        result = manager.check_and_install_deps(["numpy", token], "report")
+
+        assert result is False
+        assert "packages" not in captured
+
+    def test_spaced_version_spec_is_accepted(self, monkeypatch, tmp_path):
+        """pandas >= 1.0 stays one spec. Prose beside it is not installed."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        captured = _record_missing_install(monkeypatch)
+        _system_python_non_tty(monkeypatch)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+        spec = "pandas >= 1.0"
+
+        assert manager.check_and_install_deps([spec, "port number"], "report") is True
+
+        packages = captured["packages"]
+        assert spec in packages
+        assert "port number" not in packages
+
+    def test_marker_is_absent_and_sibling_is_installed(self, monkeypatch, tmp_path):
+        """A marker token is skipped. requests beside it is still installed."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        captured = _record_missing_install(monkeypatch)
+        _system_python_non_tty(monkeypatch)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+        marker = "numpy; python_version < '3.0'"
+
+        assert manager.check_and_install_deps(["requests", marker], "report") is True
+
+        packages = captured["packages"]
+        assert "requests" in packages
+        assert marker not in packages
+        assert all(";" not in package for package in packages)
+
+    @pytest.mark.parametrize("switch", ["0", "false", "no"])
+    def test_kill_switch_blocks_uv_on_non_tty(self, monkeypatch, tmp_path, switch):
+        """MCLI_AUTO_INSTALL_DEPS off on a non-TTY returns False and does not call uv."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        monkeypatch.setenv("MCLI_AUTO_INSTALL_DEPS", switch)
+        monkeypatch.setenv("MCLI_USE_SYSTEM_PYTHON", "true")
+        monkeypatch.delenv("MCLI_VENV_PATH", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.deps.subprocess.run", fake_run)
+        monkeypatch.setattr("mcli.lib.pyenv.venv.subprocess.run", fake_run)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        assert manager.check_and_install_deps(["requests"], "report") is False
+
+    def test_satisfied_library_returns_venv_bin(self, monkeypatch, tmp_path):
+        """An already-installed library returns the venv bin and does not run uv pip."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        venv = tmp_path / "venv"
+        venv.mkdir()
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+        def fake_check(self, packages):
+            return list(packages), []
+
+        def fake_install(self, packages, venv_path):
+            raise AssertionError(packages)
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+            fake_check,
+        )
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+            fake_install,
+        )
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        ok, bin_dir = manager.execute_library_items(["requests"], "report", seed_base=False)
+
+        assert ok is True
+        bin_name = "Scripts" if sys.platform == "win32" else "bin"
+        assert bin_dir == str(venv / bin_name)
+
+    def test_system_success_has_no_bin_and_decline_is_false(self, monkeypatch, tmp_path):
+        """System Python success is (True, None). A declined install is (False, None)."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        def fake_check(self, packages):
+            return [], list(packages)
+
+        def fake_install(self, packages, venv_path):
+            return True
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+            fake_check,
+        )
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+            fake_install,
+        )
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setenv("MCLI_USE_SYSTEM_PYTHON", "true")
+        monkeypatch.delenv("MCLI_VENV_PATH", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        system = PyEnvManager(workspace_dir=tmp_path)
+
+        ok, bin_dir = system.execute_library_items(["requests"], "report", seed_base=False)
+
+        assert (ok, bin_dir) == (True, None)
+
+        venv = tmp_path / "venv"
+        venv.mkdir()
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        seen = {}
+
+        def decline(*args, **kwargs):
+            seen.update(kwargs)
+            return False
+
+        monkeypatch.setattr("mcli.lib.pyenv.manager.click.confirm", decline)
+        interactive = PyEnvManager(workspace_dir=tmp_path)
+
+        ok, bin_dir = interactive.execute_library_items(["requests"], "report", seed_base=False)
+
+        assert (ok, bin_dir) == (False, None)
+        assert seen.get("default") is True
+
+    def test_seed_base_false_does_not_create_a_venv_for_click(self, monkeypatch, tmp_path):
+        """Empty specs with seed_base False do not create a venv just to obtain click."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        monkeypatch.delenv("MCLI_VENV_PATH", raising=False)
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setenv("MCLI_HOME", str(tmp_path / "home"))
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        def fail_create():
+            raise AssertionError("venv")
+
+        monkeypatch.setattr(manager.venv_manager, "ensure_global_venv", fail_create)
+
+        ok, bin_dir = manager.execute_library_items([], "report", seed_base=False)
+
+        assert (ok, bin_dir) == (True, None)
+
+    def test_empty_specs_seed_click_and_return_no_bin(self, monkeypatch, tmp_path):
+        """seed_base True with no specs installs click and does not return a bin."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        captured = _record_missing_install(monkeypatch)
+        venv = tmp_path / "venv"
+        venv.mkdir()
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        ok, bin_dir = manager.execute_library_items([], "report", seed_base=True)
+
+        assert (ok, bin_dir) == (True, None)
+        assert captured["packages"] == ["click"]
+
+
 class TestPyEnvIntegration:
     """Integration tests for pyenv module."""
 
