@@ -589,7 +589,11 @@ class ScriptLoader:
         def shell_command(ctx: click.Context, args: tuple[str, ...]) -> None:
             """Execute shell script command."""
             try:
-                env = prepare_shell_environment(name, metadata.get("requires") or [])
+                env = prepare_shell_environment(
+                    name,
+                    metadata.get("requires") or [],
+                    workspace_dir=script_path.parent,
+                )
             except ToolInstallError as exc:
                 click.echo(str(exc), err=True)
                 ctx.exit(1)

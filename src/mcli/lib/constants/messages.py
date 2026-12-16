@@ -1164,6 +1164,7 @@ class VenvMessages:
     AUTO_INSTALL_DISABLED = (
         "MCLI_AUTO_INSTALL_DEPS is off. Not installing, and the command was not started."
     )
+    LIBRARY_NOT_INSTALLED = "The Python libraries were not installed. The command was not started."
     PROMPT_INSTALL_TOOLS = "MCLI_AUTO_INSTALL_DEPS is off. Install these tools?"
     CLASSIFIED_REQUIREMENT = (
         "requirement {token} action {action} reason {reason} command {command} language {language}"
