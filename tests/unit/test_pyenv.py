@@ -702,6 +702,46 @@ class TestPythonLibraryPlan:
         assert (ok, bin_dir) == (False, None)
         assert seen.get("default") is True
 
+    @pytest.mark.parametrize("switch", ["0", "false", "no"])
+    def test_off_switch_on_tty_defaults_confirm_to_no(self, monkeypatch, tmp_path, switch):
+        """An off switch on a TTY prompts with default No. No does not install."""
+        from mcli.lib.pyenv import PyEnvManager
+
+        venv = tmp_path / "venv"
+        venv.mkdir()
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.setenv("MCLI_AUTO_INSTALL_DEPS", switch)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+
+        def fake_check(self, packages):
+            return [], list(packages)
+
+        def fake_install(self, packages, venv_path):
+            raise AssertionError(packages)
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+            fake_check,
+        )
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+            fake_install,
+        )
+        seen = {}
+
+        def decline(*args, **kwargs):
+            seen.update(kwargs)
+            return False
+
+        monkeypatch.setattr("mcli.lib.pyenv.manager.click.confirm", decline)
+        manager = PyEnvManager(workspace_dir=tmp_path)
+
+        ok, bin_dir = manager.execute_library_items(["requests"], "report", seed_base=False)
+
+        assert (ok, bin_dir) == (False, None)
+        assert seen.get("default") is False
+
     def test_seed_base_false_does_not_create_a_venv_for_click(self, monkeypatch, tmp_path):
         """Empty specs with seed_base False do not create a venv just to obtain click."""
         from mcli.lib.pyenv import PyEnvManager

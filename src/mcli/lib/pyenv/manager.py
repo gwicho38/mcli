@@ -43,15 +43,6 @@ _REJECT_TEXT = {
 }
 
 
-def _auto_install_switch() -> str | None:
-    """Return the stripped install switch, or None when it is unset."""
-    # Settings.mcli_auto_install_deps defaults to false and is not this switch.
-    raw = os.getenv(EnvVars.MCLI_AUTO_INSTALL_DEPS)
-    if raw is None:
-        return None
-    return raw.strip().lower()
-
-
 class PyEnvManager:
     """Manages Python environments for workflow execution.
 
@@ -216,14 +207,16 @@ class PyEnvManager:
         if not spec_list and not seed_base:
             return True, None
 
+        # Settings.mcli_auto_install_deps defaults to false and is not this switch.
         # Off on a non-TTY must not call uv. Listing packages also calls uv.
-        switch = _auto_install_switch()
+        raw = os.getenv(EnvVars.MCLI_AUTO_INSTALL_DEPS)
+        switch = "" if raw is None else raw.strip().lower()
         if not auto_install and switch in AUTO_INSTALL_OFF and not sys.stdin.isatty():
             logger.info(VenvMessages.AUTO_INSTALL_DISABLED)
             return False, None
 
         venv_path, source = self.resolve_environment()
-        if source == "global" and venv_path and (spec_list or seed_base):
+        if source == "global" and venv_path:
             venv_path = self.venv_manager.ensure_global_venv()
 
         python_exe = self.get_python_executable()
@@ -263,7 +256,8 @@ class PyEnvManager:
                 venv=venv_display,
                 packages=missing_str,
             )
-            should_install = click.confirm(prompt_msg, default=True)
+            prompt_default = switch not in AUTO_INSTALL_OFF
+            should_install = click.confirm(prompt_msg, default=prompt_default)
 
         if not should_install:
             return False, None
