@@ -397,12 +397,9 @@ class TestShellCliAutoInstall:
 
         bin_name = "Scripts" if sys.platform == "win32" else "bin"
         venv_bin = str(venv / bin_name)
-        # This call installed no tool, so there is no tool bin to put first.
-        tool_bin = None
         parts = _path_line(result.output, venv_bin)
-        expected = [part for part in (tool_bin, venv_bin) if part is not None]
         assert result.exit_code == 0
-        assert parts[: len(expected)] == expected
+        assert parts[0] == venv_bin
         assert installs == [(["pandas"], venv)]
         assert constructed == [script.parent]
         assert uv_calls == []
@@ -411,7 +408,7 @@ class TestShellCliAutoInstall:
         parts_again = _path_line(result_again.output, venv_bin)
 
         assert result_again.exit_code == 0
-        assert parts_again[: len(expected)] == expected
+        assert parts_again[0] == venv_bin
         assert installs == [(["pandas"], venv)]
         assert uv_calls == []
 
@@ -538,6 +535,59 @@ class TestShellCliAutoInstall:
 
         assert result.exit_code != 0
         assert "RAN" not in result.output
+
+    def test_venv_runtime_error_does_not_start_the_script(self, monkeypatch):
+        """A venv RuntimeError becomes ToolInstallError. The script does not start."""
+        from mcli.lib.constants import VenvMessages
+        from mcli.lib.pyenv.shell_tools import ToolInstallError, prepare_shell_environment
+
+        monkeypatch.delenv("MCLI_VENV_PATH", raising=False)
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+        def boom(self):
+            raise RuntimeError("uv venv failed")
+
+        monkeypatch.setattr("mcli.lib.pyenv.venv.VenvManager.ensure_global_venv", boom)
+
+        def explode(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", explode)
+        monkeypatch.setattr("mcli.lib.pyenv.deps.subprocess.run", explode)
+        script = _script(self.workflows, "report", "pip:pandas", 'echo "RAN"')
+        with pytest.raises(ToolInstallError, match="not installed"):
+            prepare_shell_environment(
+                "report",
+                ["pip:pandas"],
+                env={"PATH": "/usr/bin"},
+                workspace_dir=script.parent,
+            )
+
+        result = _invoke(self.loader, script)
+        assert result.exit_code != 0
+        assert "RAN" not in result.output
+        assert VenvMessages.LIBRARY_NOT_INSTALLED in result.output
+
+    def test_library_abort_propagates(self, monkeypatch):
+        """A user cancel is not reported as a failed library install."""
+        from mcli.lib.pyenv.shell_tools import prepare_shell_environment
+
+        def abort(self, specs, script_name, *, seed_base, auto_install=False):
+            raise click.Abort()
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.PyEnvManager.execute_library_items",
+            abort,
+        )
+        with pytest.raises(click.Abort):
+            prepare_shell_environment(
+                "report",
+                ["pip:pandas"],
+                env={"PATH": "/usr/bin"},
+                workspace_dir=self.workflows,
+            )
 
 
 def _path_line(output: str, venv_bin: str) -> list[str]:

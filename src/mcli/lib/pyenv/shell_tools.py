@@ -64,13 +64,7 @@ def prepare_shell_environment(
     *,
     workspace_dir: Path | None = None,
 ) -> dict[str, str]:
-    """Copy ``env`` and install TOOL and LIBRARY items from a shell plan.
-
-    A rejected token raises before uv. A tool failure raises before any
-    library install. Library specs go to the workflow venv with
-    ``seed_base`` false, so click is not merged. ``(False, None)`` raises
-    and the script does not start.
-    """
+    """Return ``env`` with the tool bin and the venv bin in front of PATH."""
     base = dict(os.environ if env is None else env)
     plan = build_bootstrap_plan(requires, command_name=command_name, language="shell")
     _log_plan(plan, command_name)
@@ -80,11 +74,16 @@ def prepare_shell_environment(
     specs = [item.spec for item in plan.libraries if item.spec]
     venv_bin = None
     if specs:
-        ok, venv_bin = PyEnvManager(workspace_dir=workspace_dir).execute_library_items(
-            specs,
-            command_name,
-            seed_base=False,
-        )
+        try:
+            ok, venv_bin = PyEnvManager(workspace_dir=workspace_dir).execute_library_items(
+                specs,
+                command_name,
+                seed_base=False,
+            )
+        except click.Abort:
+            raise
+        except RuntimeError:
+            raise ToolInstallError(VenvMessages.LIBRARY_NOT_INSTALLED) from None
         if not ok:
             raise ToolInstallError(VenvMessages.LIBRARY_NOT_INSTALLED)
     return prepend_bootstrap_path(updated, tool_bin=tool_bin, venv_bin=venv_bin)
@@ -118,11 +117,7 @@ def prepend_bootstrap_path(
     tool_bin: str | None,
     venv_bin: str | None,
 ) -> dict[str, str]:
-    """Put the tool bin, then the venv bin, in front of PATH.
-
-    Skip a segment only when it is None. Keep a venv bin when this run
-    did not call uv.
-    """
+    """Put the tool bin, then the venv bin, in front of PATH."""
     updated = dict(env)
     segments = [segment for segment in (tool_bin, venv_bin) if segment is not None]
     if not segments:
