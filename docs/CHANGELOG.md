@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A Python workflow installs a `@requires` package only when the plan marks it as a library. `pip:requests` installs `requests`. `npm:`, `sys:`, and prose are not installed. A rejected token installs nothing. `MCLI_AUTO_INSTALL_DEPS=0` does not install on a non-interactive run.
 - A shell workflow installs its own Python CLI when `@requires` names that command and the command is not on PATH. `gallery_dl` installs `gallery-dl`. System tools and prose in `@requires` are left as they are.
 - A shell workflow classifies each `@requires` token and runs `uv tool install` only for a planned tool. Prose, foreign prefixes, and system tools stay unmanaged. A pinned spec is installed even when a command of that name is already on PATH.
 
