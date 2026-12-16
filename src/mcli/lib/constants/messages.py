@@ -1149,6 +1149,11 @@ class VenvMessages:
     MISSING_DEPS = "Missing dependencies: {packages}"
     INSTALLING_DEPS = "Installing dependencies: {packages}"
     DEPS_INSTALLED = "Dependencies installed successfully"
+    INSTALLING_CLI = "Installing {package}..."
+    CLI_INSTALL_FAILED = "Could not install {package}: {error}"
+    CLI_INSTALL_TIMED_OUT = "installation timed out"
+    CLI_INSTALL_NO_OUTPUT = "uv tool install failed"
+    CLI_NOT_ON_PATH = "the {package} command is still not on PATH"
 
     # Non-interactive
     NON_INTERACTIVE_AUTO_INSTALL = "Non-interactive mode detected, auto-installing dependencies"
