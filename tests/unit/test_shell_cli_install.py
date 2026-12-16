@@ -3,9 +3,12 @@
 ``gallery_dl.sh`` declares ``@requires: gallery-dl`` and then looks for the
 ``gallery-dl`` executable. The runner must install that executable before the
 script runs. Other ``@requires`` values (system tools, prose) stay untouched.
+A ``pip:`` token installs into the workflow venv, and that bin stays on PATH.
 """
 
+import os
 import stat
+import sys
 from pathlib import Path
 
 import click
@@ -325,3 +328,220 @@ class TestShellCliAutoInstall:
             prepare_shell_environment("gallery_dl", ["gallery-dl"], env={"PATH": "/usr/bin"})
 
         assert seen.get("default") is False
+
+    def test_system_tool_does_not_spawn_uv_in_shell_or_library_code(self, monkeypatch):
+        """ghostscript is neither a tool nor a library. Neither uv entry point runs."""
+        uv_calls = []
+
+        def fake_run(cmd, **kwargs):
+            uv_calls.append(list(cmd))
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr("mcli.lib.pyenv.deps.subprocess.run", fake_run)
+        script = _script(self.workflows, "pdfs_lossy", "ghostscript", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+        assert uv_calls == []
+
+    def test_pip_pandas_keeps_the_venv_bin_on_the_child_path(self, monkeypatch):
+        """pip:pandas puts the venv bin on PATH, including a later run that does not call uv."""
+        venv = Path(self.temp_dir) / "wf-venv"
+        venv.mkdir()
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        uv_calls = []
+
+        def fake_run(cmd, **kwargs):
+            uv_calls.append(list(cmd))
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr("mcli.lib.pyenv.deps.subprocess.run", fake_run)
+        installs = []
+        checks = {"n": 0}
+        constructed = []
+
+        def fake_check(self, packages):
+            checks["n"] += 1
+            if checks["n"] == 1:
+                return [], list(packages)
+            return list(packages), []
+
+        def fake_install(self, packages, venv_path):
+            installs.append((list(packages), venv_path))
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+            fake_check,
+        )
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+            fake_install,
+        )
+        from mcli.lib.pyenv.manager import PyEnvManager
+
+        original_init = PyEnvManager.__init__
+
+        def spy_init(self, workspace_dir=None):
+            constructed.append(workspace_dir)
+            original_init(self, workspace_dir)
+
+        monkeypatch.setattr(PyEnvManager, "__init__", spy_init)
+        script = _script(self.workflows, "report", "pip:pandas", 'echo "$PATH"')
+        result = _invoke(self.loader, script)
+
+        bin_name = "Scripts" if sys.platform == "win32" else "bin"
+        venv_bin = str(venv / bin_name)
+        # This call installed no tool, so there is no tool bin to put first.
+        tool_bin = None
+        parts = _path_line(result.output, venv_bin)
+        expected = [part for part in (tool_bin, venv_bin) if part is not None]
+        assert result.exit_code == 0
+        assert parts[: len(expected)] == expected
+        assert installs == [(["pandas"], venv)]
+        assert constructed == [script.parent]
+        assert uv_calls == []
+
+        result_again = _invoke(self.loader, script)
+        parts_again = _path_line(result_again.output, venv_bin)
+
+        assert result_again.exit_code == 0
+        assert parts_again[: len(expected)] == expected
+        assert installs == [(["pandas"], venv)]
+        assert uv_calls == []
+
+    def test_tool_bin_then_venv_bin_on_the_child_path(self, monkeypatch):
+        """A tool install and pip:pandas put the tool bin, then the venv bin, on PATH."""
+        venv = Path(self.temp_dir) / "wf-venv"
+        venv.mkdir()
+        tool_bin = str(Path(self.temp_dir) / "uv-bin")
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.delenv("MCLI_AUTO_INSTALL_DEPS", raising=False)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+
+        def fake_run(cmd, **kwargs):
+            import subprocess
+
+            if list(cmd[:3]) == ["uv", "tool", "install"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if list(cmd[:4]) == ["uv", "tool", "dir", "--bin"]:
+                return subprocess.CompletedProcess(cmd, 0, tool_bin + "\n", "")
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr("mcli.lib.pyenv.deps.subprocess.run", fake_run)
+
+        def fake_check(self, packages):
+            return [], list(packages)
+
+        def fake_install(self, packages, venv_path):
+            assert packages == ["pandas"]
+            assert venv_path == venv
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+            fake_check,
+        )
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+            fake_install,
+        )
+        script = _script(
+            self.workflows,
+            "gallery_dl",
+            "gallery-dl, pip:pandas",
+            'echo "$PATH"',
+        )
+        result = _invoke(self.loader, script)
+        assert result.exit_code == 0, (result.exit_code, result.output, result.stderr)
+
+        bin_name = "Scripts" if sys.platform == "win32" else "bin"
+        venv_bin = str(venv / bin_name)
+        parts = _path_line(result.output, venv_bin)
+        assert parts[0] == tool_bin
+        assert parts[1] == venv_bin
+
+    def test_library_decline_does_not_start_the_script(self, monkeypatch):
+        """A declined pip: install returns before the script and does not call uv."""
+        venv = Path(self.temp_dir) / "wf-venv"
+        venv.mkdir()
+        monkeypatch.setenv("MCLI_VENV_PATH", str(venv))
+        monkeypatch.delenv("MCLI_USE_SYSTEM_PYTHON", raising=False)
+        monkeypatch.setenv("MCLI_AUTO_INSTALL_DEPS", "0")
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+
+        def fake_check(self, packages):
+            return [], list(packages)
+
+        def fake_install(self, packages, venv_path):
+            raise AssertionError(packages)
+
+        def explode(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.check_installed",
+            fake_check,
+        )
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.DependencyChecker.install_packages",
+            fake_install,
+        )
+        monkeypatch.setattr("mcli.lib.pyenv.manager.click.confirm", lambda *args, **kwargs: False)
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", explode)
+        monkeypatch.setattr("mcli.lib.pyenv.deps.subprocess.run", explode)
+        script = _script(self.workflows, "report", "pip:pandas", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code != 0
+        assert "RAN" not in result.output
+
+    def test_tool_failure_does_not_install_libraries(self, monkeypatch):
+        """A failed tool install raises before any library install."""
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+
+        def shell_run(cmd, **kwargs):
+            import subprocess
+
+            if cmd[:3] == ["uv", "tool", "install"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "no such package")
+            raise AssertionError(cmd)
+
+        def fake_execute(self, specs, script_name, *, seed_base, auto_install=False):
+            raise AssertionError(specs)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", shell_run)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.manager.PyEnvManager.execute_library_items",
+            fake_execute,
+        )
+        script = _script(
+            self.workflows,
+            "gallery_dl",
+            "gallery-dl, pip:pandas",
+            'echo "RAN"',
+        )
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code != 0
+        assert "RAN" not in result.output
+
+
+def _path_line(output: str, venv_bin: str) -> list[str]:
+    for line in output.splitlines():
+        if venv_bin in line:
+            return line.split(os.pathsep)
+    raise AssertionError(output)
