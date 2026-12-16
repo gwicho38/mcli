@@ -1,8 +1,4 @@
-"""Install the CLI a shell workflow is named for.
-
-Shell ``@requires`` holds three kinds of text: a Python CLI (``gallery-dl``),
-a system program (``ghostscript``), and prose (``port number``). This module
-installs only the Python CLI whose name is the command name.
+"""Install shell-workflow CLIs that the requirement plan marks as tools.
 
 ``uv tool install`` puts a Python CLI on PATH. That is the documented uv
 tool flow: https://docs.astral.sh/uv/concepts/tools/
@@ -11,51 +7,52 @@ tool flow: https://docs.astral.sh/uv/concepts/tools/
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
-from collections.abc import Mapping
+import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import click
 
-from mcli.lib.constants import VenvMessages
+from mcli.lib.constants import EnvVars, VenvMessages
+from mcli.lib.logger import get_logger
+from mcli.lib.pyenv.requires import (
+    REASON_BAD_SPEC,
+    REASON_FOREIGN,
+    REASON_MARKER,
+    REASON_PROSE,
+    REASON_UNKNOWN_PREFIX,
+    REASON_UNSAFE,
+    BootstrapPlan,
+    ClassifiedRequirement,
+    build_bootstrap_plan,
+    normalize_package_name,
+    spec_is_pinned,
+)
 
-_PACKAGE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-PEP503_SEPARATOR = "[-_.]+"
-_TOOL_INSTALL_TIMEOUT_SECONDS = 300
-_TOOL_DIR_TIMEOUT_SECONDS = 30
+logger = get_logger(__name__)
+
+UV_TOOL_INSTALL = ("uv", "tool", "install")
+UV_TOOL_DIR = ("uv", "tool", "dir", "--bin")
+FALLBACK_BIN_PARTS = (".local", "bin")
+AUTO_INSTALL_OFF = frozenset({"0", "false", "no"})
+TOOL_INSTALL_TIMEOUT_SECONDS = 300
+TOOL_DIR_TIMEOUT_SECONDS = 30
+WARNING_BY_REASON = {
+    REASON_PROSE: VenvMessages.IGNORED_PROSE,
+    REASON_FOREIGN: VenvMessages.FOREIGN_PREFIX_IGNORED,
+    REASON_MARKER: VenvMessages.IGNORED_MARKER,
+}
+REJECT_REASON_TEXT = {
+    REASON_UNSAFE: VenvMessages.REJECT_REASON_UNSAFE,
+    REASON_BAD_SPEC: VenvMessages.REJECT_REASON_BAD_SPEC,
+    REASON_UNKNOWN_PREFIX: VenvMessages.REJECT_REASON_UNKNOWN_PREFIX,
+}
 
 
 class ToolInstallError(RuntimeError):
-    """``uv tool install`` did not put the command on PATH."""
-
-
-def normalize_cli_name(name: str) -> str:
-    """PEP 503 name, so ``gallery_dl`` and ``gallery-dl`` compare equal."""
-    return re.sub(PEP503_SEPARATOR, "-", name).lower()
-
-
-def requirement_tokens(requires: list[str] | None) -> list[str]:
-    """Split ``@requires`` values on commas. Keep each token's own text."""
-    if not requires:
-        return []
-    tokens: list[str] = []
-    for req in requires:
-        for part in str(req).split(","):
-            part = part.strip()
-            if part:
-                tokens.append(part)
-    return tokens
-
-
-def matching_cli_requirement(command_name: str, requires: list[str] | None) -> str | None:
-    """Return the requirement that names this command, when it is a package token."""
-    want = normalize_cli_name(command_name)
-    for token in requirement_tokens(requires):
-        if _PACKAGE_TOKEN.fullmatch(token) and normalize_cli_name(token) == want:
-            return token
-    return None
+    """A tool install did not finish, so the script must not run."""
 
 
 def prepare_shell_environment(
@@ -63,67 +60,152 @@ def prepare_shell_environment(
     requires: list[str] | None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Copy ``env`` and install this command's CLI when it is not on PATH.
+    """Copy ``env`` and install TOOL items from a shell plan.
 
-    A missing system tool or a prose requirement is left unchanged. The shell
-    script keeps its own check for those.
+    LIBRARY items are classified and not installed here. A rejected token
+    or a declined install raises before the script runs.
     """
     base = dict(os.environ if env is None else env)
-    package = matching_cli_requirement(command_name, requires)
-    if package is None or shutil.which(package, path=base.get("PATH")):
-        return base
+    plan = build_bootstrap_plan(requires, command_name=command_name, language="shell")
+    _log_plan(plan, command_name)
+    if plan.rejected:
+        raise ToolInstallError(_rejected_message(plan))
+    updated, tool_bin = execute_tool_items(plan.tools, base)
+    return prepend_bootstrap_path(updated, tool_bin=tool_bin)
 
-    click.echo(VenvMessages.INSTALLING_CLI.format(package=package))
-    return _install_cli(package, base)
+
+def execute_tool_items(
+    items: Sequence[ClassifiedRequirement],
+    env: Mapping[str, str],
+) -> tuple[dict[str, str], str | None]:
+    """Install tool specs that this call must pass to ``uv tool install``.
+
+    The returned bin is None only when this call did not run uv. An
+    unpinned spec skips uv when ``which`` finds the distribution name or
+    its hyphen form. A pinned spec always calls uv. Exit 0 is success.
+    The caller prepends the bin. This function does not.
+    """
+    base = dict(env)
+    pending = [item for item in items if item.spec and _needs_install(item, base)]
+    if not pending:
+        return base, None
+    _refuse_when_auto_install_is_off()
+    for item in pending:
+        click.echo(VenvMessages.INSTALLING_CLI.format(package=item.spec))
+        _run_tool_install(item.spec or "")
+    return base, _tool_bin_dir()
 
 
-def _install_cli(package: str, env: Mapping[str, str]) -> dict[str, str]:
+def prepend_bootstrap_path(
+    env: Mapping[str, str],
+    *,
+    tool_bin: str | None,
+) -> dict[str, str]:
+    """Put the tool bin in front of PATH.
+
+    A None bin is omitted. An empty plan therefore leaves PATH as it was.
+    A venv bin is not prepended until a caller has one.
+    """
+    updated = dict(env)
+    if tool_bin is None:
+        return updated
+    path = updated.get("PATH", "")
+    updated["PATH"] = f"{tool_bin}{os.pathsep}{path}" if path else tool_bin
+    return updated
+
+
+def _needs_install(item: ClassifiedRequirement, env: Mapping[str, str]) -> bool:
+    spec = item.spec or ""
+    if spec_is_pinned(spec):
+        return True
+    return not _on_path(item.name or spec, env.get("PATH"))
+
+
+def _on_path(name: str, path: str | None) -> bool:
+    hyphen = normalize_package_name(name)
+    checked: list[str] = []
+    for candidate in (name, hyphen):
+        if not candidate or candidate in checked:
+            continue
+        checked.append(candidate)
+        if shutil.which(candidate, path=path):
+            return True
+    return False
+
+
+def _refuse_when_auto_install_is_off() -> None:
+    # Settings.mcli_auto_install_deps defaults to false and is not this switch.
+    raw = os.getenv(EnvVars.MCLI_AUTO_INSTALL_DEPS)
+    if raw is None or raw.strip().lower() not in AUTO_INSTALL_OFF:
+        return
+    if sys.stdin.isatty() and click.confirm(VenvMessages.PROMPT_INSTALL_TOOLS, default=False):
+        return
+    raise ToolInstallError(VenvMessages.AUTO_INSTALL_DISABLED)
+
+
+def _run_tool_install(spec: str) -> None:
     try:
         result = subprocess.run(
-            ["uv", "tool", "install", package],
+            [*UV_TOOL_INSTALL, spec],
             capture_output=True,
             text=True,
-            timeout=_TOOL_INSTALL_TIMEOUT_SECONDS,
+            timeout=TOOL_INSTALL_TIMEOUT_SECONDS,
         )
     except FileNotFoundError as exc:
         raise ToolInstallError(VenvMessages.UV_NOT_INSTALLED) from exc
     except subprocess.TimeoutExpired as exc:
         raise ToolInstallError(
             VenvMessages.CLI_INSTALL_FAILED.format(
-                package=package, error=VenvMessages.CLI_INSTALL_TIMED_OUT
+                package=spec,
+                error=VenvMessages.CLI_INSTALL_TIMED_OUT,
             )
         ) from exc
 
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or VenvMessages.CLI_INSTALL_NO_OUTPUT).strip()
-        raise ToolInstallError(
-            VenvMessages.CLI_INSTALL_FAILED.format(package=package, error=detail)
-        )
-
-    updated = dict(env)
-    bin_dir = _tool_bin_dir()
-    path = updated.get("PATH", "")
-    updated["PATH"] = f"{bin_dir}{os.pathsep}{path}" if path else bin_dir
-    if shutil.which(package, path=updated["PATH"]) is None:
-        raise ToolInstallError(
-            VenvMessages.CLI_INSTALL_FAILED.format(
-                package=package,
-                error=VenvMessages.CLI_NOT_ON_PATH.format(package=package),
-            )
-        )
-    return updated
+        raise ToolInstallError(VenvMessages.CLI_INSTALL_FAILED.format(package=spec, error=detail))
 
 
 def _tool_bin_dir() -> str:
     try:
         result = subprocess.run(
-            ["uv", "tool", "dir", "--bin"],
+            list(UV_TOOL_DIR),
             capture_output=True,
             text=True,
-            timeout=_TOOL_DIR_TIMEOUT_SECONDS,
+            timeout=TOOL_DIR_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return str(Path.home() / ".local" / "bin")
+        return _fallback_tool_bin()
     if result.returncode == 0 and result.stdout.strip():
         return result.stdout.strip()
-    return str(Path.home() / ".local" / "bin")
+    return _fallback_tool_bin()
+
+
+def _fallback_tool_bin() -> str:
+    return str(Path.home().joinpath(*FALLBACK_BIN_PARTS))
+
+
+def _log_plan(plan: BootstrapPlan, command_name: str) -> None:
+    for item in plan.items:
+        logger.debug(
+            VenvMessages.CLASSIFIED_REQUIREMENT.format(
+                token=item.token,
+                action=item.action.value,
+                reason=item.reason,
+                command=command_name,
+                language="shell",
+            )
+        )
+        template = WARNING_BY_REASON.get(item.reason)
+        if template is not None:
+            logger.warning(template.format(token=item.token))
+    for token in plan.warnings:
+        logger.warning(VenvMessages.DROPPED_REQUIREMENT.format(token=token))
+
+
+def _rejected_message(plan: BootstrapPlan) -> str:
+    lines = []
+    for item in plan.rejected:
+        reason = REJECT_REASON_TEXT.get(item.reason, item.reason)
+        lines.append(VenvMessages.REQUIREMENT_REJECTED.format(token=item.token, reason=reason))
+    return "\n".join(lines)

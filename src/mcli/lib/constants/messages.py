@@ -1153,7 +1153,21 @@ class VenvMessages:
     CLI_INSTALL_FAILED = "Could not install {package}: {error}"
     CLI_INSTALL_TIMED_OUT = "installation timed out"
     CLI_INSTALL_NO_OUTPUT = "uv tool install failed"
-    CLI_NOT_ON_PATH = "the {package} command is still not on PATH"
+    REQUIREMENT_REJECTED = "Refused requirement {token}. {reason}"
+    REJECT_REASON_UNSAFE = "It is not a safe install spec."
+    REJECT_REASON_BAD_SPEC = "It is not a package spec."
+    REJECT_REASON_UNKNOWN_PREFIX = "That prefix is not supported."
+    IGNORED_PROSE = "Ignoring {token}. It is not a package."
+    FOREIGN_PREFIX_IGNORED = "Not installing {token}. mcli does not run that installer."
+    IGNORED_MARKER = "Ignoring {token}. A marker is not installed."
+    DROPPED_REQUIREMENT = "Ignoring {token}. An earlier requirement already names that package."
+    AUTO_INSTALL_DISABLED = (
+        "MCLI_AUTO_INSTALL_DEPS is off. Not installing, and the command was not started."
+    )
+    PROMPT_INSTALL_TOOLS = "MCLI_AUTO_INSTALL_DEPS is off. Install these tools?"
+    CLASSIFIED_REQUIREMENT = (
+        "requirement {token} action {action} reason {reason} command {command} language {language}"
+    )
 
     # Non-interactive
     NON_INTERACTIVE_AUTO_INSTALL = "Non-interactive mode detected, auto-installing dependencies"

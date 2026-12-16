@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 import click
+import pytest
 from click.testing import CliRunner
 
 from mcli.lib.script_loader import ScriptLoader
@@ -112,3 +113,215 @@ class TestShellCliAutoInstall:
         assert result.exit_code != 0
         assert "RAN" not in result.output
         assert "mcli-test-cli" in result.output
+
+    def test_tool_prefix_installs_a_different_command_name(self, monkeypatch):
+        """tool: names the CLI. The shell command can have another name."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            import subprocess
+
+            if cmd[:3] == ["uv", "tool", "install"]:
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:4] == ["uv", "tool", "dir", "--bin"]:
+                return subprocess.CompletedProcess(cmd, 0, "/opt/uv-bin\n", "")
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+        script = _script(self.workflows, "backup", "tool:gallery-dl", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert calls == [["uv", "tool", "install", "gallery-dl"]]
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_port_number_requirement_still_runs_the_script(self, monkeypatch):
+        """Prose is not installed, and the script still runs."""
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        script = _script(self.workflows, "backup", "port number", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_foreign_prefix_requirement_still_runs_the_script(self, monkeypatch):
+        """npm: and go: are not installed, including a scoped remainder."""
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        script = _script(
+            self.workflows,
+            "backup",
+            "npm:@babel/core, go:golang.org/x/tools/cmd/goimports",
+            'echo "RAN"',
+        )
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_sys_prefix_does_not_install_the_command_name(self, monkeypatch):
+        """sys: skips the install even when the names match."""
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+        script = _script(self.workflows, "jq", "sys:jq", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_tool_url_does_not_run_the_script(self, monkeypatch):
+        """A URL requirement exits before uv and before the script."""
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        script = _script(
+            self.workflows,
+            "gallery_dl",
+            "tool:gallery-dl @ https://evil.example/g.whl, gallery-dl",
+            'echo "RAN"',
+        )
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code != 0
+        assert "RAN" not in result.output
+
+    def test_unpinned_spec_skips_uv_when_the_command_is_on_path(self, monkeypatch):
+        """which on the distribution name or the hyphen form skips uv."""
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: "/usr/bin/gallery-dl",
+        )
+        script = _script(self.workflows, "gallery_dl", "gallery-dl", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_pinned_spec_installs_even_when_which_hits(self, monkeypatch):
+        """A pinned spec is always passed to uv tool install."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            import subprocess
+
+            if cmd[:3] == ["uv", "tool", "install"]:
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:4] == ["uv", "tool", "dir", "--bin"]:
+                return subprocess.CompletedProcess(cmd, 0, "/opt/uv-bin\n", "")
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: "/usr/bin/gallery-dl",
+        )
+        script = _script(
+            self.workflows,
+            "gallery_dl",
+            "gallery-dl==1.26.0",
+            'echo "RAN"',
+        )
+        result = _invoke(self.loader, script)
+
+        assert calls == [["uv", "tool", "install", "gallery-dl==1.26.0"]]
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_uv_success_does_not_require_the_distribution_name_on_path(self, monkeypatch):
+        """uv exit 0 runs the script even when which misses the distribution name."""
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+
+        def fake_run(cmd, **kwargs):
+            import subprocess
+
+            if cmd[:3] == ["uv", "tool", "install"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:4] == ["uv", "tool", "dir", "--bin"]:
+                return subprocess.CompletedProcess(cmd, 0, "/opt/uv-bin\n", "")
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        script = _script(self.workflows, "httpie", "httpie", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code == 0
+        assert "RAN" in result.output
+
+    def test_kill_switch_blocks_uv_when_stdin_is_not_a_tty(self, monkeypatch):
+        """MCLI_AUTO_INSTALL_DEPS=0 on a non-TTY does not call uv or the script."""
+        monkeypatch.setenv("MCLI_AUTO_INSTALL_DEPS", "0")
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        script = _script(self.workflows, "gallery_dl", "gallery-dl", 'echo "RAN"')
+        result = _invoke(self.loader, script)
+
+        assert result.exit_code != 0
+        assert "RAN" not in result.output
+
+    def test_kill_switch_decline_on_a_tty_does_not_call_uv(self, monkeypatch):
+        """A TTY confirm defaults to no, and no does not call uv.
+
+        CliRunner replaces stdin, so this calls the installer directly.
+        """
+        from mcli.lib.pyenv.shell_tools import ToolInstallError, prepare_shell_environment
+
+        monkeypatch.setenv("MCLI_AUTO_INSTALL_DEPS", "false")
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        monkeypatch.setattr(
+            "mcli.lib.pyenv.shell_tools.shutil.which",
+            lambda name, path=None: None,
+        )
+        seen = {}
+
+        def decline(*args, **kwargs):
+            seen.update(kwargs)
+            return False
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.click.confirm", decline)
+
+        def fake_run(cmd, **kwargs):
+            raise AssertionError(cmd)
+
+        monkeypatch.setattr("mcli.lib.pyenv.shell_tools.subprocess.run", fake_run)
+        with pytest.raises(ToolInstallError):
+            prepare_shell_environment("gallery_dl", ["gallery-dl"], env={"PATH": "/usr/bin"})
+
+        assert seen.get("default") is False
