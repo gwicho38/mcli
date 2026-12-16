@@ -157,15 +157,31 @@ def test_uv_exit_zero_does_not_require_which_of_the_distribution_name(monkeypatc
     assert env["PATH"].split(":")[0] == "/opt/uv-bin"
 
 
-def test_pip_prefix_is_library_and_a_shell_run_does_not_install_it(monkeypatch):
-    """This PR classifies pip: and does not execute library items."""
+def test_pip_prefix_is_library_and_shell_delegates_the_spec(monkeypatch):
+    """pip: is a library. The shell runner passes the spec and does not call uv tool."""
     _block_uv(monkeypatch)
     plan = _plan(["pip:requests"], "backup")
 
     assert plan.libraries
     assert plan.libraries[0].spec == "requests"
     assert _action(plan.libraries[0])[1] is _action(plan.libraries[0])[0].LIBRARY
+    seen = {}
+
+    def fake_execute(self, specs, script_name, *, seed_base, auto_install=False):
+        seen["specs"] = list(specs)
+        seen["name"] = script_name
+        seen["seed_base"] = seed_base
+        return True, None
+
+    monkeypatch.setattr(
+        "mcli.lib.pyenv.manager.PyEnvManager.execute_library_items",
+        fake_execute,
+    )
     prepare_shell_environment("backup", ["pip:requests"], env={"PATH": "/usr/bin"})
+
+    assert seen["specs"] == ["requests"]
+    assert seen["name"] == "backup"
+    assert seen["seed_base"] is False
 
 
 def test_python_bare_name_is_library():

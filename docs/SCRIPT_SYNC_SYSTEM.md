@@ -70,6 +70,8 @@ Extracts metadata from special `@-prefixed` comments:
 # Script code here...
 ```
 
+A shell workflow's `pip:` token now installs into the workflow venv.
+
 Extracted metadata:
 - `description` - Command description (shown in `--help`)
 - `version` - Semantic version
@@ -659,25 +661,19 @@ mcli workflows sync cleanup --yes
    └── deploy.json  # Points to __main__.py
    ```
 
-2. **Dependency auto-install**
-   ```bash
-   # @requires: pip:requests, npm:webpack
-   # Auto-installs on first run
-   ```
-
-3. **Template support**
+2. **Template support**
    ```bash
    mcli workflows sync generate --template python-click
    # Creates scaffolded script
    ```
 
-4. **Validation hooks**
+3. **Validation hooks**
    ```bash
    # @validate: shellcheck
    # Runs validator before sync
    ```
 
-5. **Sync to remote**
+4. **Sync to remote**
    ```bash
    mcli workflows sync push origin
    # Sync to mcli-commands repo
