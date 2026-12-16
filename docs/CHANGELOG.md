@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - A Python workflow installs a `tool:` CLI before library packages. A rejected token installs nothing. A failed tool install does not run `uv pip install`. A bare name such as `gallery-dl` stays a library.
 
+### Changed
+- The docs now state which `@requires` tokens mcli installs. This is not a behavior change.
+
 ### Fixed
 - A shell workflow installs a `pip:` requirement into the workflow virtual environment and puts that bin directory on PATH.
 - A Python workflow installs a `@requires` package only when the plan marks it as a library. `pip:requests` installs `requests`. `npm:`, `sys:`, and prose are not installed. A rejected token installs nothing. `MCLI_AUTO_INSTALL_DEPS=0` does not install on a non-interactive run.

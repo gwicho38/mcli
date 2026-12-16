@@ -247,10 +247,9 @@ Load from JSON (fast startup)
    └── deploy.json
    ```
 
-2. ⏳ **Dependency auto-install**
-   - Parse `@requires` metadata
-   - Offer to install missing dependencies
-   - Support pip, npm, gem, etc.
+2. **Dependency auto-install**
+   - ✅ PyPI packages from `@requires` are installed
+   - ⏳ npm and gem are not installed
 
 3. ⏳ **Command templates**
    ```bash

@@ -113,6 +113,8 @@ mcli sync update -g
 mcli run -g backup
 ```
 
+A bare name is not installed unless it is the command.
+
 **Supported Languages**: Python, Bash, JavaScript, TypeScript, Ruby, Perl, Lua
 
 **Key Features**:

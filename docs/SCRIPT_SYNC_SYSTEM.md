@@ -650,6 +650,24 @@ mcli workflows sync cleanup --yes
 
 ---
 
+## What `@requires` installs
+
+A shell bare name installs only when its normalized name equals the command name.
+
+An unpinned shell tool skips uv when `which` finds the distribution name or its hyphen form.
+
+A pinned shell tool runs `uv tool install` with no `--force`, except when the auto-install switch refuses the run.
+
+A Python bare package name installs into the workflow venv. This includes a name that looks like a system tool. There is no denylist. `sys:` opts out.
+
+A non-TTY library install runs without a prompt. `MCLI_AUTO_INSTALL_DEPS` set to `0`, `false`, or `no` refuses a non-TTY install and does not start the script. On a TTY the installer asks, and the default is No. Yes still installs.
+
+Foreign prefixes (`npm`, `npx`, `brew`, `apt`, `gem`, `cargo`, `go`), including a scoped npm name, are not installed. The script still runs. Those commands are not run.
+
+Prose such as "port number" is not installed. The script still runs.
+
+A rejected token (a URL, a path, or an unknown prefix) exits before uv and does not start the script.
+
 ## Future Enhancements
 
 ### Planned Features
