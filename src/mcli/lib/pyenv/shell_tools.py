@@ -55,11 +55,6 @@ class ToolInstallError(RuntimeError):
     """A tool install did not finish, so the script must not run."""
 
 
-def normalize_cli_name(name: str) -> str:
-    """PEP 503 name, so ``gallery_dl`` and ``gallery-dl`` compare equal."""
-    return normalize_package_name(name)
-
-
 def prepare_shell_environment(
     command_name: str,
     requires: list[str] | None,
@@ -76,7 +71,7 @@ def prepare_shell_environment(
     if plan.rejected:
         raise ToolInstallError(_rejected_message(plan))
     updated, tool_bin = execute_tool_items(plan.tools, base)
-    return prepend_bootstrap_path(updated, tool_bin=tool_bin, venv_bin=None)
+    return prepend_bootstrap_path(updated, tool_bin=tool_bin)
 
 
 def execute_tool_items(
@@ -105,20 +100,17 @@ def prepend_bootstrap_path(
     env: Mapping[str, str],
     *,
     tool_bin: str | None,
-    venv_bin: str | None,
 ) -> dict[str, str]:
-    """Put the tool bin, then the venv bin, in front of PATH.
+    """Put the tool bin in front of PATH.
 
-    A None segment is omitted. An empty plan therefore leaves PATH as it
-    was.
+    A None bin is omitted. An empty plan therefore leaves PATH as it was.
+    A venv bin is not prepended until a caller has one.
     """
     updated = dict(env)
-    segments = [segment for segment in (tool_bin, venv_bin) if segment is not None]
-    if not segments:
+    if tool_bin is None:
         return updated
-    prefix = os.pathsep.join(segments)
     path = updated.get("PATH", "")
-    updated["PATH"] = f"{prefix}{os.pathsep}{path}" if path else prefix
+    updated["PATH"] = f"{tool_bin}{os.pathsep}{path}" if path else tool_bin
     return updated
 
 

@@ -20,7 +20,7 @@ Usage:
 from .deps import DependencyChecker
 from .manager import PyEnvManager
 from .requires import build_bootstrap_plan
-from .shell_tools import execute_tool_items, prepend_bootstrap_path
+from .shell_tools import execute_tool_items
 from .venv import VenvManager
 
 __all__ = [
@@ -29,5 +29,4 @@ __all__ = [
     "DependencyChecker",
     "build_bootstrap_plan",
     "execute_tool_items",
-    "prepend_bootstrap_path",
 ]

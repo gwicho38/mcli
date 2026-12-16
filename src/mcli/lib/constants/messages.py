@@ -1153,7 +1153,6 @@ class VenvMessages:
     CLI_INSTALL_FAILED = "Could not install {package}: {error}"
     CLI_INSTALL_TIMED_OUT = "installation timed out"
     CLI_INSTALL_NO_OUTPUT = "uv tool install failed"
-    CLI_NOT_ON_PATH = "the {package} command is still not on PATH"
     REQUIREMENT_REJECTED = "Refused requirement {token}. {reason}"
     REJECT_REASON_UNSAFE = "It is not a safe install spec."
     REJECT_REASON_BAD_SPEC = "It is not a package spec."
