@@ -12,6 +12,20 @@ def test_configuration_and_persistence_logs_format_without_exposing_values(tmp_p
     import mcli.lib.auth.credential_manager as credentials
 
     caplog.set_level(logging.INFO, logger=credentials.logger.name)
+    # mcli loggers set propagate=False (file-only), so caplog's root handler
+    # never sees their records. Attach the capture handler directly.
+    credentials.logger.addHandler(caplog.handler)
+    try:
+        _exercise_credential_logging(credentials, tmp_path)
+    finally:
+        credentials.logger.removeHandler(caplog.handler)
+    manager_config = tmp_path / ".config" / "fixture" / "mcli.key.config.json"
+    assert str(manager_config) in caplog.text
+    assert str(tmp_path / "thirdParty" / "fixture.txt") in caplog.text
+    assert "not-a-real-secret" not in caplog.text
+
+
+def _exercise_credential_logging(credentials, tmp_path):
     with patch.object(credentials.Path, "home", return_value=tmp_path):
         manager = credentials.CredentialManager(app_name="fixture")
         manager.write_config({"sample": "not-a-real-secret"})
@@ -21,9 +35,6 @@ def test_configuration_and_persistence_logs_format_without_exposing_values(tmp_p
         credentials.CredentialManager.persist_generic_creds(
             "fixture", {"sample": "not-a-real-secret"}
         )
-    assert str(manager.config_file) in caplog.text
-    assert str(tmp_path / "thirdParty" / "fixture.txt") in caplog.text
-    assert "not-a-real-secret" not in caplog.text
 
 
 class TestCredentialManager:
