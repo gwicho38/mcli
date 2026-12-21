@@ -11,6 +11,7 @@ Tests cover:
 """
 
 import json
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -514,6 +515,7 @@ class TestSaveScript:
         assert workflows_dir.exists()
         assert result.exists()
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX exec permission bit")
     def test_python_script_is_executable(self, tmp_path):
         """Python scripts are made executable."""
         result = save_script(
@@ -526,6 +528,7 @@ class TestSaveScript:
 
         assert result.stat().st_mode & stat.S_IXUSR
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX exec permission bit")
     def test_shell_script_is_executable(self, tmp_path):
         """Shell scripts are made executable."""
         result = save_script(

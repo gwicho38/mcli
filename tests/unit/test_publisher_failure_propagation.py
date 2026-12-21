@@ -2,12 +2,14 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs publish.yml bash steps via /bin/bash")
 @pytest.mark.parametrize(
     ("job", "name"),
     [("test", "Run linting"), ("test", "Run tests"), ("build", "Test basic functionality")],

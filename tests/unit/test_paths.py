@@ -11,6 +11,12 @@ from unittest.mock import patch
 
 import pytest
 
+# patch.dict(..., clear=True) also removes the variables Path.home() needs
+# (USERPROFILE/HOMEDRIVE/HOMEPATH on Windows, HOME on POSIX). Keep them.
+_HOME_ENV = {
+    k: os.environ[k] for k in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH") if k in os.environ
+}
+
 
 class TestPathResolution:
     """Test suite for path resolution utilities."""
@@ -19,7 +25,7 @@ class TestPathResolution:
         """Test get_mcli_home with default ~/.mcli location."""
         from mcli.lib.paths import get_mcli_home
 
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, _HOME_ENV, clear=True):
             # Remove any MCLI_HOME or XDG_DATA_HOME from environment
             result = get_mcli_home()
 

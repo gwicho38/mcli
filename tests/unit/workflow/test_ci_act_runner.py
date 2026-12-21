@@ -1,8 +1,11 @@
 """Unit tests for ci.act_runner."""
 
 import os
+import shutil
 import subprocess
 from unittest.mock import patch
+
+import pytest
 
 from mcli.workflow.ci.act_runner import (
     PreflightResult,
@@ -458,6 +461,7 @@ class TestNativeGate:
         with patch("subprocess.run", return_value=_cp(2, db)):
             assert native_gate_available() is False
 
+    @pytest.mark.skipif(shutil.which("make") is None, reason="needs GNU make on PATH")
     def test_available_does_not_execute_a_make_recipe(self, tmp_path, monkeypatch):
         # `make -n` still EXECUTES recipe lines that contain $(MAKE). EV_Outlet's
         # ci-native is `flutter_shards.py exclusive -- $(MAKE) ci-native-steps`,

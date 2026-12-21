@@ -14,8 +14,11 @@ from mcli.storage.storacha_cli import BridgeTokens, StorachaCLI
 @pytest.fixture
 def temp_config_path():
     """Create a temporary config file path."""
+    # Close the handle before yielding: Windows cannot unlink an open file.
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
-        yield Path(f.name)
+        path = Path(f.name)
+    yield path
+    path.unlink(missing_ok=True)
 
 
 @pytest.fixture

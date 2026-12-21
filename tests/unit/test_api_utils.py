@@ -3,6 +3,12 @@
 import os
 from unittest.mock import MagicMock, patch
 
+# patch.dict(..., clear=True) also removes the variables Path.home() needs
+# (USERPROFILE/HOMEDRIVE/HOMEPATH on Windows, HOME on POSIX). Keep them.
+_HOME_ENV = {
+    k: os.environ[k] for k in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH") if k in os.environ
+}
+
 
 class TestApiUtils:
     """Test suite for API utility functions."""
@@ -44,7 +50,7 @@ class TestApiUtils:
         from mcli.lib.api.api import get_api_config
 
         with patch("mcli.lib.api.api.read_from_toml", return_value=None):
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, _HOME_ENV, clear=True):
                 config = get_api_config()
 
                 assert config["enabled"] is False
@@ -58,7 +64,7 @@ class TestApiUtils:
         env = {"MCLI_API_SERVER": "true", "MCLI_API_HOST": "127.0.0.1", "MCLI_API_PORT": "9000"}
 
         with patch("mcli.lib.api.api.read_from_toml", return_value=None):
-            with patch.dict(os.environ, env, clear=True):
+            with patch.dict(os.environ, {**_HOME_ENV, **env}, clear=True):
                 config = get_api_config()
 
                 assert config["enabled"] is True
@@ -74,7 +80,7 @@ class TestApiUtils:
 
         with patch("mcli.lib.api.api.read_from_toml", return_value=toml_config):
             with patch("pathlib.Path.exists", return_value=True):
-                with patch.dict(os.environ, {}, clear=True):
+                with patch.dict(os.environ, _HOME_ENV, clear=True):
                     config = get_api_config()
 
                     assert config["enabled"] is True
@@ -91,7 +97,7 @@ class TestApiUtils:
 
         with patch("mcli.lib.api.api.read_from_toml", return_value=toml_config):
             with patch("pathlib.Path.exists", return_value=True):
-                with patch.dict(os.environ, env, clear=True):
+                with patch.dict(os.environ, {**_HOME_ENV, **env}, clear=True):
                     config = get_api_config()
 
                     assert config["enabled"] is True  # Overridden by env

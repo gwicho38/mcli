@@ -9,6 +9,7 @@ the store, so users do not have to export the env var on every shell.
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,6 +40,9 @@ class TestGenerate:
             key = store.generate()
             assert store.get() == key
 
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="Windows chmod sets only the read-only flag, not 0600"
+    )
     def test_generate_writes_file_with_0600_perms(self, tmp_path):
         from mcli.lib.sync_key_store import SyncKeyStore
 

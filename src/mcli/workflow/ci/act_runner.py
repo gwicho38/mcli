@@ -225,7 +225,7 @@ def dispatch_workflows() -> list[str]:
     if not _WORKFLOW_DIR.is_dir():
         return []
     paths = sorted((*_WORKFLOW_DIR.glob("*.yml"), *_WORKFLOW_DIR.glob("*.yaml")))
-    return [str(path) for path in paths if _is_dispatch_gate(path.stem)]
+    return [path.as_posix() for path in paths if _is_dispatch_gate(path.stem)]
 
 
 def list_jobs(event: str, workflow: str | None = None) -> list[str] | None:
@@ -240,7 +240,7 @@ def list_jobs(event: str, workflow: str | None = None) -> list[str] | None:
     """
     cmd = _act_command(event, "--list")
     if workflow is not None:
-        cmd += ["-W", workflow]
+        cmd += ["-W", Path(workflow).as_posix()]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -280,7 +280,7 @@ def build_act_command(
 ) -> list[str]:
     cmd = _act_command(event)
     if workflow is not None:
-        cmd += ["-W", workflow]
+        cmd += ["-W", Path(workflow).as_posix()]
     if job is not None:
         cmd += ["-j", job]
     if arch is not None:

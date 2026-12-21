@@ -16,6 +16,7 @@ Tests cover:
 
 import os
 import stat
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -70,6 +71,9 @@ class TestIsBinary:
         f.write_bytes(b'{"cells":[]}\x00')
         assert _is_binary(f) is False
 
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="chmod 000 does not make a file unreadable on Windows"
+    )
     def test_unreadable_file_treated_as_binary(self, tmp_path):
         """Files that cannot be opened are treated as binary."""
         f = tmp_path / "nope"
@@ -171,6 +175,7 @@ class TestIsImportable:
         assert ok is True
         assert wrap is True
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX exec permission bit")
     def test_extensionless_nonexecutable_rejected(self, tmp_path):
         """Non-executable files with no extension/shebang are rejected."""
         f = tmp_path / "data"
