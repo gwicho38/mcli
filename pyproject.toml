@@ -1,6 +1,6 @@
 [project]
 name = "mcli-framework"
-version = "8.0.74"
+version = "8.0.75"
 description = "Portable workflow framework - transform any script into a versioned, schedulable command. Store in ~/.mcli/workflows/, version with lockfile, run as daemon or cron job."
 readme = "README.md"
  requires-python = ">=3.10"
@@ -67,7 +67,7 @@ dependencies = [
   # Enhanced async/performance features
   "fastapi>=0.110.0,<1.0.0",
   "uvicorn>=0.27.0,<1.0.0",
-  "uvloop>=0.19.0,<1.0.0",
+  "uvloop>=0.19.0,<1.0.0; sys_platform != 'win32'",
   "aiosqlite>=0.20.0,<1.0.0",
   "redis>=5.0.0,<6.0.0",
   "aiohttp-sse-client>=0.2.1,<1.0.0",
