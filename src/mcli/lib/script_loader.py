@@ -28,7 +28,7 @@ from typing import Any, Optional
 import click
 
 from mcli.lib import file_lock
-from mcli.lib.constants import FileNames
+from mcli.lib.constants import FileNames, Shells
 from mcli.lib.logger.logger import get_logger, register_subprocess
 from mcli.lib.pyenv import PyEnvManager
 from mcli.lib.pyenv.shell_tools import ToolInstallError, prepare_shell_environment
@@ -130,12 +130,33 @@ def _shell_script_argv(script_path: Path, metadata: dict[str, Any]) -> list[str]
 
     POSIX kernels honor the shebang, so the script runs directly. Windows
     cannot execute a shebang script (WinError 193), so the script is passed
-    to the interpreter named in metadata (default ``bash``) found on PATH.
+    to an allowlisted interpreter (metadata ``shell``, default ``bash``).
+    The lookup ignores the current directory so a planted ``bash.exe``
+    cannot run.
     """
     if sys.platform != "win32":
         return [str(script_path)]
-    shell = shutil.which(metadata.get("shell") or "bash")
-    return [shell, str(script_path)] if shell else [str(script_path)]
+    name = metadata.get("shell") or Shells.DEFAULT
+    if name not in Shells.WINDOWS_ALLOWED:
+        raise ValueError(Shells.SHELL_NOT_ALLOWED.format(name=name, allowed=Shells.WINDOWS_ALLOWED))
+    cwd = Path.cwd().resolve()
+    entries = [
+        e
+        for e in os.environ.get("PATH", "").split(os.pathsep)
+        if e.strip() not in ("", ".") and Path(e).is_absolute() and Path(e).resolve() != cwd
+    ]
+    previous = os.environ.get(Shells.NO_CWD_EXE_LOOKUP_VAR)
+    os.environ[Shells.NO_CWD_EXE_LOOKUP_VAR] = "1"
+    try:
+        shell = shutil.which(name, path=os.pathsep.join(entries))
+    finally:
+        if previous is None:
+            os.environ.pop(Shells.NO_CWD_EXE_LOOKUP_VAR, None)
+        else:
+            os.environ[Shells.NO_CWD_EXE_LOOKUP_VAR] = previous
+    if not shell or not Path(shell).is_absolute() or Path(shell).resolve().is_relative_to(cwd):
+        raise FileNotFoundError(Shells.SHELL_NOT_FOUND.format(name=name))
+    return [shell, str(script_path)]
 
 
 class ScriptLoader:

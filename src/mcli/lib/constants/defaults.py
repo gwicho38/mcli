@@ -35,6 +35,12 @@ class Shells:
     DEFAULT = "bash"
     DEFAULT_PATH = "/bin/bash"
     SUPPORTED: list[str] = ["bash", "zsh", "fish", "sh"]
+    # Interpreters a shell workflow may name in ``@shell`` on Windows (bare names).
+    WINDOWS_ALLOWED: tuple[str, ...] = ("bash", "sh", "zsh")
+    # Stops Windows exe lookup from searching the current directory first.
+    NO_CWD_EXE_LOOKUP_VAR = "NoDefaultCurrentDirectoryInExePath"
+    SHELL_NOT_ALLOWED = "shell {name!r} is not allowed; use one of {allowed}"
+    SHELL_NOT_FOUND = "{name} not found on PATH (current directory is not searched)"
 
 
 class URLs:
