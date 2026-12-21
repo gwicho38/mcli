@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -112,14 +113,14 @@ class TestExecuteCommandSafe:
         with pytest.raises(CommandFailedError):
             execute_command_safe(["false"], fail_on_error=False)
 
-    def test_cwd_parameter(self):
+    def test_cwd_parameter(self, tmp_path):
         """Test cwd parameter changes working directory."""
         result = execute_command_safe(
-            ["pwd"],
+            [sys.executable, "-c", "import os; print(os.getcwd())"],
             fail_on_error=False,
-            cwd="/tmp",
+            cwd=str(tmp_path),
         )
-        assert "/tmp" in result or "/private/tmp" in result  # macOS symlink
+        assert Path(result.strip()).resolve() == tmp_path.resolve()
 
     def test_env_parameter_merges_with_existing(self):
         """Test env parameter merges with existing environment."""
@@ -219,10 +220,12 @@ class TestExecuteCommandWithResult:
         if result.timed_out:
             assert result.returncode == -1
 
-    def test_cwd_parameter(self):
+    def test_cwd_parameter(self, tmp_path):
         """Test cwd parameter works."""
-        result = execute_command_with_result(["pwd"], cwd="/tmp")
-        assert "/tmp" in result.stdout or "/private/tmp" in result.stdout
+        result = execute_command_with_result(
+            [sys.executable, "-c", "import os; print(os.getcwd())"], cwd=str(tmp_path)
+        )
+        assert Path(result.stdout.strip()).resolve() == tmp_path.resolve()
 
     def test_env_parameter(self):
         """Test env parameter works."""

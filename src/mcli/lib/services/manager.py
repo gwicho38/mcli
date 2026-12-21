@@ -23,6 +23,22 @@ from mcli.lib.services.state import ServiceState, list_states, load_state, remov
 logger = get_logger(__name__)
 
 
+def _signal_process_group(pid: int, force: bool) -> None:
+    """Stop the process group led by *pid* (POSIX) or the process tree (Windows).
+
+    Windows has no process groups or ``os.killpg``; use psutil there.
+    """
+    if hasattr(os, "killpg"):
+        os.killpg(os.getpgid(pid), signal.SIGKILL if force else signal.SIGTERM)
+        return
+    parent = psutil.Process(pid)
+    for proc in [*parent.children(recursive=True), parent]:
+        try:
+            proc.kill() if force else proc.terminate()
+        except psutil.NoSuchProcess:
+            pass
+
+
 class ServiceManager:
     """Manages service lifecycle (start/stop/restart) with PID tracking."""
 
@@ -145,7 +161,7 @@ class ServiceManager:
 
         try:
             # SIGTERM for graceful shutdown
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
+            _signal_process_group(pid, force=False)
 
             # Wait for process to exit
             proc = psutil.Process(pid)
@@ -153,7 +169,7 @@ class ServiceManager:
                 proc.wait(timeout=timeout)
             except psutil.TimeoutExpired:
                 # Force kill
-                os.killpg(os.getpgid(pid), signal.SIGKILL)
+                _signal_process_group(pid, force=True)
                 logger.warning(f"Force-killed service {name} after {timeout}s timeout")
 
         except (ProcessLookupError, psutil.NoSuchProcess):

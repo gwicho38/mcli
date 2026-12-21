@@ -68,8 +68,8 @@ class TestServiceManagerStart:
 
 class TestServiceManagerStop:
     @patch("mcli.lib.services.manager.psutil.Process")
-    @patch("mcli.lib.services.manager.os.killpg")
-    @patch("mcli.lib.services.manager.os.getpgid", return_value=42)
+    @patch("mcli.lib.services.manager.os.killpg", create=True)
+    @patch("mcli.lib.services.manager.os.getpgid", return_value=42, create=True)
     @patch("mcli.lib.services.manager.check_pid_alive", return_value=True)
     def test_stop_service(self, mock_alive, mock_getpgid, mock_killpg, mock_proc, mgr, svc_dirs):
         # Setup running state
@@ -148,3 +148,24 @@ class TestServiceManagerCleanup:
     def test_cleanup_nothing(self, mgr, svc_dirs):
         count = mgr.cleanup_stale()
         assert count == 0
+
+
+class TestSignalProcessGroup:
+    def test_without_killpg_terminates_process_tree(self, monkeypatch):
+        """Windows has no os.killpg: stop the child processes, then the parent."""
+        from unittest.mock import MagicMock
+
+        from mcli.lib.services import manager
+
+        monkeypatch.delattr(manager.os, "killpg", raising=False)
+        child, parent = MagicMock(), MagicMock()
+        parent.children.return_value = [child]
+        monkeypatch.setattr(manager.psutil, "Process", lambda pid: parent)
+
+        manager._signal_process_group(42, force=False)
+        child.terminate.assert_called_once()
+        parent.terminate.assert_called_once()
+
+        manager._signal_process_group(42, force=True)
+        child.kill.assert_called_once()
+        parent.kill.assert_called_once()

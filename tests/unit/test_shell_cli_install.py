@@ -6,6 +6,7 @@ script runs. Other ``@requires`` values (system tools, prose) stay untouched.
 """
 
 import stat
+import sys
 from pathlib import Path
 
 import click
@@ -49,7 +50,7 @@ class TestShellCliAutoInstall:
 
     def test_missing_own_cli_is_installed_before_the_script_runs(self, monkeypatch):
         """gallery_dl / gallery-dl is installed and placed on PATH."""
-        bin_dir = Path(self.temp_dir) / "bin"
+        bin_dir = Path(self.temp_dir) / "uv-tool-bin"
         bin_dir.mkdir()
         calls = []
 
@@ -58,7 +59,10 @@ class TestShellCliAutoInstall:
 
             if cmd[:3] == ["uv", "tool", "install"]:
                 calls.append(list(cmd))
-                exe = bin_dir / "mcli-test-cli"
+                # Windows finds executables by PATHEXT, so uv installs a .exe there.
+                exe = bin_dir / (
+                    "mcli-test-cli.exe" if sys.platform == "win32" else "mcli-test-cli"
+                )
                 exe.write_text("#!/bin/sh\n")
                 exe.chmod(0o755)
                 return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -79,7 +83,11 @@ class TestShellCliAutoInstall:
         assert calls == [["uv", "tool", "install", "mcli-test-cli"]]
         assert result.exit_code == 0
         assert "MISSING" not in result.output
-        assert str(bin_dir) in result.output
+        # Git Bash on Windows prints the MSYS form (/c/...) of the path.
+        if sys.platform == "win32":
+            assert bin_dir.name in result.output
+        else:
+            assert str(bin_dir) in result.output
 
     def test_system_tool_requirement_is_not_installed(self, monkeypatch):
         """ghostscript is not this command's CLI, so uv is not called."""

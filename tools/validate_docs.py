@@ -53,7 +53,7 @@ def find_markdown_files() -> list[Path]:
 
 def _is_historical_doc(filepath: Path) -> bool:
     """Check if a file is a historical document (release notes, migration guides, etc.)."""
-    path_str = str(filepath)
+    path_str = filepath.as_posix()
     return any(
         pattern in path_str
         for pattern in [

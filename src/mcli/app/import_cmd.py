@@ -188,7 +188,7 @@ def _create_wrapper_script(
         f"# @description: Wrapper for {original_path.name}\n"
         f"# @version: {ScriptMetadataDefaults.VERSION}\n"
         f"# @group: {group}\n"
-        f'\nexec {interpreter} "{original_path}" "$@"\n'
+        f'\nexec {interpreter} "{original_path.as_posix()}" "$@"\n'
     )
 
 

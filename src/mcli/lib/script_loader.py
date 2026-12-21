@@ -125,6 +125,19 @@ DEFAULT_METADATA: dict[str, Any] = {
 }
 
 
+def _shell_script_argv(script_path: Path, metadata: dict[str, Any]) -> list[str]:
+    """Return the argv prefix that runs a shell workflow script.
+
+    POSIX kernels honor the shebang, so the script runs directly. Windows
+    cannot execute a shebang script (WinError 193), so the script is passed
+    to the interpreter named in metadata (default ``bash``) found on PATH.
+    """
+    if sys.platform != "win32":
+        return [str(script_path)]
+    shell = shutil.which(metadata.get("shell") or "bash")
+    return [shell, str(script_path)] if shell else [str(script_path)]
+
+
 class ScriptLoader:
     """
     Loads and executes native script files directly.
@@ -610,7 +623,7 @@ class ScriptLoader:
                     # Interactive mode: inherit stdio for real-time output
                     # Intentionally no timeout — user-invoked scripts may be long-running
                     process = subprocess.Popen(
-                        [str(script_path)] + list(args),
+                        _shell_script_argv(script_path, metadata) + list(args),
                         env=env,
                     )
                     register_subprocess(process)
@@ -619,7 +632,7 @@ class ScriptLoader:
                     # Non-interactive: capture and print output
                     # Intentionally no timeout — user-invoked scripts may be long-running
                     process = subprocess.Popen(
-                        [str(script_path)] + list(args),
+                        _shell_script_argv(script_path, metadata) + list(args),
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         text=True,

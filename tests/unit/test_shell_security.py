@@ -1,5 +1,8 @@
 """Unit tests for shell command execution security."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from mcli.lib.shell.exceptions import (
@@ -97,8 +100,12 @@ class TestExecuteCommandSafe:
 
     def test_command_with_cwd(self, tmp_path):
         """Test command with working directory."""
-        result = execute_command_safe(["pwd"], fail_on_error=False, cwd=str(tmp_path))
-        assert str(tmp_path) in result
+        result = execute_command_safe(
+            [sys.executable, "-c", "import os; print(os.getcwd())"],
+            fail_on_error=False,
+            cwd=str(tmp_path),
+        )
+        assert Path(result.strip()).resolve() == tmp_path.resolve()
 
     def test_command_with_stdin(self):
         """Test command with stdin."""
