@@ -1,6 +1,6 @@
 [project]
 name = "mcli-framework"
-version = "8.0.75"
+version = "8.0.76"
 description = "Portable workflow framework - transform any script into a versioned, schedulable command. Store in ~/.mcli/workflows/, version with lockfile, run as daemon or cron job."
 readme = "README.md"
  requires-python = ">=3.10"
