@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -147,7 +148,9 @@ class TestDoctorAndHook:
         hook = hooks / "pre-push"
         assert hook.exists()
         assert "mcli ci preflight" in hook.read_text()
-        assert hook.stat().st_mode & 0o111  # executable
+        assert (
+            sys.platform == "win32" or hook.stat().st_mode & 0o111
+        )  # executable (no exec bit on Windows)
 
     def test_pre_push_hook_blocks_only_on_real_failure(self, tmp_path, monkeypatch):
         """Hook blocks on preflight exit 1, allows exit 0/2/3 (cannot-validate)."""
@@ -315,7 +318,7 @@ def test_install_hook_from_linked_worktree(tmp_path, monkeypatch, isolated_git_e
     assert result.exit_code == 0, result.output
     hook = repo / ".git" / "hooks" / "pre-push"
     assert "mcli ci preflight" in hook.read_text()
-    assert hook.stat().st_mode & 0o111
+    assert sys.platform == "win32" or hook.stat().st_mode & 0o111  # no exec bit on Windows
     assert (worktree / ".git").is_file()
 
 
@@ -333,7 +336,7 @@ def test_install_hook_respects_configured_path_from_subdirectory(tmp_path, monke
     assert result.exit_code == 0, result.output
     hook = hooks / "pre-push"
     assert "mcli ci preflight" in hook.read_text()
-    assert hook.stat().st_mode & 0o111
+    assert sys.platform == "win32" or hook.stat().st_mode & 0o111  # no exec bit on Windows
     assert not (repo / ".git" / "hooks" / "pre-push").exists()
 
 

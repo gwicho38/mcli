@@ -9,7 +9,7 @@ an Android emulator ANR'ing under test while act runs churned.
 
 This module gives the act path a single machine-wide gate:
 
-* Exclusion is `fcntl.flock(LOCK_EX)` on a lockfile in the mcli home. flock is
+* Exclusion is an exclusive lock (`mcli.lib.file_lock`: flock on POSIX, msvcrt on Windows) on a lockfile in the mcli home. flock is
   owned by the open file description, so the kernel drops it when the holder
   exits — normally, by exception, or by SIGKILL. There is nothing to clean up
   and nothing to go stale.
@@ -22,8 +22,6 @@ This module gives the act path a single machine-wide gate:
 
 from __future__ import annotations
 
-import errno
-import fcntl
 import os
 import sys
 import time
@@ -33,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from mcli.lib.file_lock import try_lock, unlock
 from mcli.lib.paths import get_mcli_home
 
 # Ten minutes: long enough for a slow act run ahead of us to finish, short
@@ -138,13 +137,9 @@ def act_lock(
         deadline = time.monotonic() + wait_budget
         announced = False
         while True:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if try_lock(handle.fileno()):
                 acquired = True
                 break
-            except OSError as exc:
-                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
-                    raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -165,7 +160,7 @@ def act_lock(
         # is belt-and-braces in case the handle ever outlives this frame.
         if acquired:
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                unlock(handle.fileno())
             except OSError:
                 pass
         handle.close()

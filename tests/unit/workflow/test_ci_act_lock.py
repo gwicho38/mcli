@@ -219,7 +219,9 @@ class TestStaleness:
         with act_lock(timeout=0, path=lock, announce=lambda msg: None) as blocked:
             assert blocked is False
 
-        proc.send_signal(signal.SIGKILL)
+        proc.send_signal(
+            getattr(signal, "SIGKILL", signal.SIGTERM)
+        )  # Windows: SIGTERM is TerminateProcess
         proc.wait(timeout=30)
 
         with act_lock(timeout=10, path=lock, announce=lambda msg: None) as held:

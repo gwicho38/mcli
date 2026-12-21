@@ -11,7 +11,6 @@ Example:
     >>> loader.register_all_commands(app)  # Register with Click group
 """
 
-import fcntl
 import hashlib
 import importlib.util
 import json
@@ -28,6 +27,7 @@ from typing import Any, Optional
 
 import click
 
+from mcli.lib import file_lock
 from mcli.lib.constants import FileNames
 from mcli.lib.logger.logger import get_logger, register_subprocess
 from mcli.lib.pyenv import PyEnvManager
@@ -772,7 +772,8 @@ class ScriptLoader:
 
                 # Determine output path
                 if no_output:
-                    output_path = tempfile.mktemp(suffix=".ipynb")
+                    fd, output_path = tempfile.mkstemp(suffix=".ipynb")
+                    os.close(fd)
                 elif output:
                     output_path = output
                 else:
@@ -1003,11 +1004,12 @@ class ScriptLoader:
                 logger.debug(f"Lockfile unchanged: {self.lockfile_path}")
                 return True
             with open(self.lockfile_path, "w") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
+                file_lock.lock(f.fileno())
                 try:
                     f.write(serialized_lockfile)
                 finally:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+                    f.flush()
+                    file_lock.unlock(f.fileno())
             logger.info(f"Saved lockfile: {self.lockfile_path}")
             return True
         except Exception as e:
@@ -1026,11 +1028,11 @@ class ScriptLoader:
 
         try:
             with open(self.lockfile_path) as f:
-                fcntl.flock(f, fcntl.LOCK_SH)
+                file_lock.lock(f.fileno())
                 try:
                     data = json.load(f)
                 finally:
-                    fcntl.flock(f, fcntl.LOCK_UN)
+                    file_lock.unlock(f.fileno())
             if not isinstance(data, dict) or "commands" not in data:
                 logger.warning(f"Invalid lockfile format, regenerating: {self.lockfile_path}")
                 return None
