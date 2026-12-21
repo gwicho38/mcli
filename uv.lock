@@ -1767,7 +1767,7 @@ wheels = [
 
 [[package]]
 name = "mcli-framework"
-version = "8.0.75"
+version = "8.0.76"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
