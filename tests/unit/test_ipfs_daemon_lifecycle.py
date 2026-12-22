@@ -76,6 +76,8 @@ def fake_ipfs(tmp_path, monkeypatch, pid_file):
     (home / ".ipfs" / "config").write_text("{}")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(home))
+    # A `pip install --user` mcli is found through HOME, so child pythons need the path.
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, sys.path)))
     monkeypatch.setenv("FAKE_IPFS_DIR", str(tmp_path))
     yield tmp_path
     started = tmp_path / "pid"
