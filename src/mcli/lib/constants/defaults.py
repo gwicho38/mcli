@@ -155,8 +155,8 @@ class IpfsDefaults:
     SWARM_PORT = 4001
     API_ADDRESS = "http://127.0.0.1:5001"
     GATEWAY_ADDRESS = "http://127.0.0.1:8080"
-    DAEMON_POLL_TIMEOUT = 10
-    DAEMON_POLL_INTERVAL = 0.5
+    DAEMON_COMMAND = ("ipfs", "daemon")
+    DAEMON_STOP_TIMEOUT = 30
     INSTALL_COMMANDS = {
         "brew": ["brew", "install", "ipfs"],
         "apt-get": ["sudo", "apt-get", "install", "-y", "kubo"],

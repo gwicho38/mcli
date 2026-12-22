@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `mcli sync stop` stops the IPFS daemon that mcli started.
+
 ### Fixed
+- mcli tracks every IPFS daemon it starts, reports a daemon that exits during startup, and forwards SIGTERM in `mcli sync init --foreground`.
 - A shell workflow installs its own Python CLI when `@requires` names that command and the command is not on PATH. `gallery_dl` installs `gallery-dl`. System tools and prose in `@requires` are left as they are.
 
 ## [8.0.8] - 2026-01-21

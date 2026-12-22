@@ -30,6 +30,7 @@ class TestEnsureDaemonRunning:
             patch("time.sleep"),
         ):
             mock_popen.return_value.pid = 12345
+            mock_popen.return_value.poll.return_value = None
             assert ensure_daemon_running() is True
 
     def test_initializes_repo_before_starting(self):
@@ -48,6 +49,7 @@ class TestEnsureDaemonRunning:
         ):
             mock_run.return_value = MagicMock(returncode=0)
             mock_popen.return_value.pid = 12345
+            mock_popen.return_value.poll.return_value = None
             assert ensure_daemon_running() is True
             # Verify ipfs init was called
             mock_run.assert_called_once()
@@ -73,7 +75,9 @@ class TestEnsureDaemonRunning:
             patch("mcli.lib.ipfs_utils.ipfs_daemon_running", return_value=False),
             patch("mcli.lib.ipfs_utils.ipfs_installed", return_value=True),
             patch("mcli.lib.ipfs_utils.ipfs_initialized", return_value=True),
-            patch("subprocess.Popen"),
+            patch("subprocess.Popen") as mock_popen,
             patch("time.sleep"),
         ):
+            mock_popen.return_value.pid = 12345
+            mock_popen.return_value.poll.return_value = None  # alive, API never answers
             assert ensure_daemon_running() is False
