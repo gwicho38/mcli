@@ -75,7 +75,9 @@ class TestEnsureDaemonRunning:
             patch("mcli.lib.ipfs_utils.ipfs_daemon_running", return_value=False),
             patch("mcli.lib.ipfs_utils.ipfs_installed", return_value=True),
             patch("mcli.lib.ipfs_utils.ipfs_initialized", return_value=True),
-            patch("subprocess.Popen"),
+            patch("subprocess.Popen") as mock_popen,
             patch("time.sleep"),
         ):
+            mock_popen.return_value.pid = 12345
+            mock_popen.return_value.poll.return_value = None  # alive, API never answers
             assert ensure_daemon_running() is False

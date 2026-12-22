@@ -1106,7 +1106,10 @@ class IpfsMessages:
     DAEMON_STOP_NOT_MANAGED = "The running IPFS daemon was not started by mcli"
     DAEMON_STOP_NOT_MANAGED_HINT = "[dim]Stop it with: ipfs shutdown[/dim]"
     DAEMON_STOP_TIMEOUT = "IPFS daemon is still shutting down"
-    DAEMON_STOP_TIMEOUT_HINT = "[dim]Try again with: mcli sync stop[/dim]"
+    # Kubo exits at once, without a clean shutdown, on a second signal.
+    DAEMON_STOP_TIMEOUT_HINT = (
+        "[dim]Wait for it to finish. A second 'mcli sync stop' forces it to exit.[/dim]"
+    )
     SETUP_SKIP_INSTALL = "[dim]Skipping installation (--no-install)[/dim]"
     SETUP_HINT = "[dim]Run 'mcli self ipfs setup' for guided IPFS installation[/dim]"
 

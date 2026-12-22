@@ -245,41 +245,51 @@ def _pid_file() -> Path:
     return get_data_dir() / FileNames.IPFS_DAEMON_PID
 
 
-def start_daemon() -> tuple[DaemonStart, int]:
-    """Start ``ipfs daemon`` in the background and wait until its API answers.
-
-    The daemon outlives this process on purpose: later ``mcli sync`` calls reuse
-    it. Its PID is recorded so that ``stop_daemon`` can stop it.
-    """
+def _spawn_daemon() -> subprocess.Popen:
     # start_new_session is POSIX-only (#190).
     if sys.platform == "win32":
-        process = subprocess.Popen(
+        return subprocess.Popen(
             IpfsDefaults.DAEMON_COMMAND,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
-    else:
-        process = subprocess.Popen(
-            IpfsDefaults.DAEMON_COMMAND,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+    return subprocess.Popen(
+        IpfsDefaults.DAEMON_COMMAND,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
-    try:
-        interval = IpfsDefaults.DAEMON_POLL_INTERVAL_MS / 1000.0
-        for _ in range(int(IpfsDefaults.DAEMON_STARTUP_TIMEOUT / interval)):
-            time.sleep(interval)
-            if process.poll() is not None:
-                return DaemonStart.EXITED, process.pid
-            if ipfs_daemon_running():
-                return DaemonStart.READY, process.pid
-        return DaemonStart.STARTING, process.pid
-    finally:
-        # Also runs on Ctrl+C during the wait, so a live daemon is never untracked.
-        if process.poll() is None:
-            _pid_file().write_text(str(process.pid))
+
+def start_daemon() -> tuple[DaemonStart, int]:
+    """Start ``ipfs daemon`` in the background and wait until its API answers.
+
+    The daemon outlives this process on purpose: later ``mcli sync`` calls reuse
+    it. Its PID is recorded so that ``stop_daemon`` can stop it. If a tracked
+    daemon is still starting, wait for that one: a second daemon cannot get the
+    repo lock.
+    """
+    tracked = _tracked_daemon()
+    process = _spawn_daemon() if tracked is None else None
+    pid = process.pid if process is not None else tracked.pid
+    # Record it before the wait: a signal can end mcli during the wait.
+    _pid_file().write_text(str(pid))
+
+    interval = IpfsDefaults.DAEMON_POLL_INTERVAL_MS / 1000.0
+    for _ in range(int(IpfsDefaults.DAEMON_STARTUP_TIMEOUT / interval)):
+        time.sleep(interval)
+        exited = process.poll() is not None if process is not None else _tracked_daemon() is None
+        if exited:
+            # Another mcli may have recorded its own live daemon since.
+            if _tracked_daemon() is None:
+                _pid_file().unlink(missing_ok=True)
+            return DaemonStart.EXITED, pid
+        if ipfs_daemon_running():
+            # Two starts at once: the daemon that got the repo lock wins the record.
+            _pid_file().write_text(str(pid))
+            return DaemonStart.READY, pid
+    return DaemonStart.STARTING, pid
 
 
 def _tracked_daemon() -> Optional[psutil.Process]:
@@ -306,11 +316,19 @@ def stop_daemon() -> DaemonStop:
         _pid_file().unlink(missing_ok=True)
         return DaemonStop.NOT_MANAGED if ipfs_daemon_running() else DaemonStop.NOT_RUNNING
     try:
-        process.terminate()
-        process.wait(timeout=IpfsDefaults.DAEMON_STOP_TIMEOUT)
+        # A wrapper script does not pass SIGTERM on, so signal its children too.
+        processes = [process, *process.children(recursive=True)]
     except psutil.NoSuchProcess:
-        pass
-    except psutil.TimeoutExpired:
+        processes = []
+    for proc in processes:
+        try:
+            proc.terminate()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            return DaemonStop.NOT_MANAGED
+    _, alive = psutil.wait_procs(processes, timeout=IpfsDefaults.DAEMON_STOP_TIMEOUT)
+    if alive:
         # No SIGKILL: Kubo may still be flushing its datastore.
         return DaemonStop.TIMEOUT
     _pid_file().unlink(missing_ok=True)
@@ -323,9 +341,22 @@ def run_daemon_foreground() -> int:
     SIGTERM is forwarded, so stopping mcli does not orphan the daemon. Ctrl+C
     reaches the daemon directly from the terminal; keep waiting while it shuts down.
     """
-    process = subprocess.Popen(IpfsDefaults.DAEMON_COMMAND)
-    previous = signal.signal(signal.SIGTERM, lambda signum, frame: process.terminate())
+    process: Optional[subprocess.Popen] = None
+    stop_requested = False
+
+    def forward(signum, frame):
+        nonlocal stop_requested
+        if process is None:
+            stop_requested = True
+        else:
+            process.terminate()
+
+    # Install the handler first: SIGTERM can arrive before Popen returns.
+    previous = signal.signal(signal.SIGTERM, forward)
     try:
+        process = subprocess.Popen(IpfsDefaults.DAEMON_COMMAND)
+        if stop_requested:
+            process.terminate()
         while True:
             try:
                 return process.wait()

@@ -16,6 +16,8 @@ import pytest
 from click.testing import CliRunner
 
 from mcli.app.sync_cmd import sync_group
+from mcli.lib.constants import IpfsDefaults
+from mcli.lib.ipfs_utils import DaemonStart, start_daemon
 from mcli.lib.paths import get_data_dir
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="fake ipfs is a POSIX script")
@@ -169,3 +171,81 @@ def test_foreground_forwards_sigterm_to_the_daemon(fake_ipfs):
         if cli.poll() is None:
             cli.kill()
             cli.wait()
+
+
+def test_second_start_waits_for_a_daemon_that_is_still_starting(fake_ipfs, pid_file, monkeypatch):
+    """A second daemon would lose the repo lock and be reported as a failed start."""
+    monkeypatch.setattr(IpfsDefaults, "DAEMON_STARTUP_TIMEOUT", 1)
+    with patch("mcli.lib.ipfs_utils.ipfs_daemon_running", return_value=False):
+        first_state, first_pid = start_daemon()
+        assert _wait_for((fake_ipfs / "pid").exists), "fake daemon did not start"
+        second_state, second_pid = start_daemon()
+    if second_pid != first_pid:
+        os.kill(first_pid, signal.SIGKILL)
+
+    assert first_state is DaemonStart.STARTING
+    assert (second_state, second_pid) == (DaemonStart.STARTING, first_pid)
+    assert int(pid_file.read_text()) == first_pid
+
+
+def test_daemon_is_tracked_before_the_startup_wait_ends(fake_ipfs, pid_file):
+    """SIGTERM or SIGKILL to mcli during the wait skips every cleanup handler."""
+    tracked_during_wait = []
+
+    def api_up():
+        tracked_during_wait.append(pid_file.exists())
+        return True
+
+    with patch("mcli.lib.ipfs_utils.ipfs_daemon_running", api_up):
+        _, pid = start_daemon()
+    if not _wait_for((fake_ipfs / "pid").exists):
+        os.kill(pid, signal.SIGKILL)
+    assert tracked_during_wait == [True]
+
+
+def test_sync_stop_stops_a_daemon_behind_a_wrapper_script(fake_ipfs, pid_file):
+    script = fake_ipfs / "bin" / "ipfs"
+    real = fake_ipfs / "bin" / "real-daemon"
+    script.rename(real)
+    script.write_text(f'#!/bin/sh\n"{real}" "$@"\nexit $?\n')
+    script.chmod(0o755)
+    with patch("mcli.lib.ipfs_utils.ipfs_daemon_running", _api_up_when_started(fake_ipfs)):
+        assert start_daemon()[0] is DaemonStart.READY
+
+    result = CliRunner().invoke(sync_group, ["stop"])
+
+    assert result.exit_code == 0, result.output
+    assert not _alive(int((fake_ipfs / "pid").read_text())), "stopped only the wrapper"
+
+
+def test_sync_stop_reports_a_daemon_it_may_not_signal(fake_ipfs, pid_file):
+    with patch("mcli.lib.ipfs_utils.ipfs_daemon_running", _api_up_when_started(fake_ipfs)):
+        start_daemon()
+    with patch("psutil.Process.terminate", side_effect=psutil.AccessDenied()):
+        result = CliRunner().invoke(sync_group, ["stop"])
+
+    assert result.exit_code == 1
+    assert "ipfs shutdown" in result.output
+    assert pid_file.exists(), "the daemon still runs, so it must stay tracked"
+
+
+def test_foreground_sigterm_right_after_the_daemon_starts(fake_ipfs):
+    """SIGTERM can arrive before Popen returns to mcli."""
+    code = """
+import os, signal, subprocess, time
+import mcli.lib.ipfs_utils as u
+real = subprocess.Popen
+def popen(*args, **kwargs):
+    process = real(*args, **kwargs)
+    while not os.path.exists(os.environ["FAKE_IPFS_DIR"] + "/pid"):
+        time.sleep(0.05)
+    os.kill(os.getpid(), signal.SIGTERM)
+    return process
+subprocess.Popen = popen
+u.run_daemon_foreground()
+"""
+    subprocess.run([sys.executable, "-c", code], timeout=45, stdout=subprocess.DEVNULL)
+
+    daemon_pid = int((fake_ipfs / "pid").read_text())
+    assert _wait_for(lambda: not _alive(daemon_pid), timeout=5), "daemon was orphaned"
+    assert (fake_ipfs / "graceful").exists()
