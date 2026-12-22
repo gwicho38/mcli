@@ -206,20 +206,17 @@ class TestIpfsSetup:
 
     def test_setup_starts_daemon(self, runner):
         """When installed and initialized but daemon not running, start it."""
-        call_count = {"n": 0}
-
-        def daemon_side_effect():
-            call_count["n"] += 1
-            # First call (check before starting) returns False, rest True
-            return call_count["n"] > 1
+        process = MagicMock(pid=12345)
+        process.poll.return_value = None
 
         with (
             patch("mcli.self.ipfs_cmd.ipfs_installed", return_value=True),
             patch("mcli.self.ipfs_cmd.ipfs_version", return_value="ipfs version 0.27.0"),
             patch("mcli.self.ipfs_cmd.ipfs_initialized", return_value=True),
-            patch("mcli.self.ipfs_cmd.ipfs_daemon_running", side_effect=daemon_side_effect),
-            patch("mcli.self.ipfs_cmd.subprocess.Popen", return_value=MagicMock(pid=12345)),
-            patch("mcli.self.ipfs_cmd.time.sleep"),
+            patch("mcli.self.ipfs_cmd.ipfs_daemon_running", return_value=False),
+            patch("mcli.lib.ipfs_utils.ipfs_daemon_running", return_value=True),
+            patch("mcli.lib.ipfs_utils.subprocess.Popen", return_value=process),
+            patch("mcli.lib.ipfs_utils.time.sleep"),
         ):
             result = runner.invoke(ipfs, ["setup"])
             assert result.exit_code == 0
