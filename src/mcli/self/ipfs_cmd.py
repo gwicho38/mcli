@@ -5,7 +5,6 @@ local IPFS (Kubo) installation used by ``mcli sync``.
 """
 
 import subprocess
-import time
 
 import click
 from rich.console import Console
@@ -13,6 +12,7 @@ from rich.table import Table
 
 from mcli.lib.constants import IpfsDefaults, IpfsMessages
 from mcli.lib.ipfs_utils import (
+    DaemonStart,
     check_port_available,
     detect_platform,
     ipfs_config_get,
@@ -22,6 +22,7 @@ from mcli.lib.ipfs_utils import (
     ipfs_installed,
     ipfs_peer_count,
     ipfs_version,
+    start_daemon,
     validate_ipfs_config,
     which_package_manager,
 )
@@ -121,22 +122,16 @@ def setup(auto_install: bool, no_install: bool):
         return
 
     console.print(IpfsMessages.SETUP_STARTING_DAEMON)
-    process = subprocess.Popen(
-        ["ipfs", "daemon"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-
-    for _ in range(int(IpfsDefaults.DAEMON_POLL_TIMEOUT / IpfsDefaults.DAEMON_POLL_INTERVAL)):
-        time.sleep(IpfsDefaults.DAEMON_POLL_INTERVAL)
-        if ipfs_daemon_running():
-            break
-
-    if ipfs_daemon_running():
-        console.print(IpfsMessages.SETUP_DAEMON_STARTED.format(pid=process.pid))
+    state, pid = start_daemon()
+    if state is DaemonStart.READY:
+        console.print(IpfsMessages.SETUP_DAEMON_STARTED.format(pid=pid))
+        console.print(IpfsMessages.DAEMON_STOP_HINT)
         console.print()
         console.print(IpfsMessages.SETUP_COMPLETE)
+    elif state is DaemonStart.EXITED:
+        console.print(f"[red]{IpfsMessages.DAEMON_EXITED}[/red]")
+        console.print(IpfsMessages.DAEMON_EXITED_HINT)
+        click.get_current_context().exit(1)
     else:
         console.print(IpfsMessages.SETUP_DAEMON_FAILED)
         console.print(IpfsMessages.SETUP_DAEMON_HINT)

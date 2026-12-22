@@ -361,15 +361,21 @@ print("Test")
 class TestSyncPushCommand:
     """Tests for the sync push command."""
 
-    def test_sync_push_no_daemon(self):
+    def test_sync_push_no_daemon(self, tmp_path):
         """Test sync push fails gracefully when daemon not running."""
         runner = CliRunner()
+        workflows_dir = self._setup_pushable_repo(tmp_path)
 
-        with patch("mcli.app.sync_cmd._ipfs_daemon_running", return_value=False):
+        # Patch the name `push` really uses; otherwise this test starts a real daemon (#177).
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=False) as ensure,
+        ):
             result = runner.invoke(sync_group, ["push"])
 
             # Should indicate IPFS is not available
             assert result.exit_code in [0, 1]
+        ensure.assert_called_once_with()
 
     def _setup_pushable_repo(self, tmp_path):
         """Create a workflows dir with a lockfile that `push` can read."""

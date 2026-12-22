@@ -7,14 +7,21 @@ Provides detection, status, and diagnostic helpers used by both
 import json
 import platform
 import shutil
+import signal
 import socket
 import subprocess
+import sys
+import time
+from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+import psutil
 import requests
 
+from mcli.lib.constants import FileNames, IpfsDefaults, IpfsMessages
 from mcli.lib.logger.logger import get_logger
+from mcli.lib.paths import get_data_dir
 
 logger = get_logger(__name__)
 
@@ -160,11 +167,6 @@ def ensure_daemon_running() -> bool:
 
     Returns True if a daemon is available, False otherwise.
     """
-    import sys
-    import time
-
-    from mcli.lib.constants import IpfsDefaults
-
     # Already running? (Could be mcli's or lsh's daemon — doesn't matter)
     if ipfs_daemon_running():
         logger.info("Reusing existing IPFS daemon on port 5001")
@@ -211,24 +213,123 @@ def ensure_daemon_running() -> bool:
             return False
         logger.info("IPFS repository initialized")
 
-    # Start daemon
-    process = subprocess.Popen(
-        ["ipfs", "daemon"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-
-    # Poll until ready
-    timeout = IpfsDefaults.DAEMON_STARTUP_TIMEOUT
-    interval = IpfsDefaults.DAEMON_POLL_INTERVAL_MS / 1000.0
-    elapsed = 0.0
-    while elapsed < timeout:
-        time.sleep(interval)
-        elapsed += interval
-        if ipfs_daemon_running():
-            logger.info(f"IPFS daemon started (PID {process.pid})")
-            return True
-
-    logger.error("IPFS daemon failed to start within timeout")
+    state, pid = start_daemon()
+    if state is DaemonStart.READY:
+        logger.info(IpfsMessages.DAEMON_STARTED_LOG, pid)
+        return True
+    if state is DaemonStart.EXITED:
+        logger.error(IpfsMessages.DAEMON_EXITED)
+    else:
+        logger.error(IpfsMessages.DAEMON_START_TIMEOUT_LOG)
     return False
+
+
+class DaemonStart(Enum):
+    """Result of starting the daemon in the background."""
+
+    READY = "ready"
+    STARTING = "starting"  # alive, but the API does not answer yet
+    EXITED = "exited"
+
+
+class DaemonStop(Enum):
+    """Result of stopping the daemon."""
+
+    STOPPED = "stopped"
+    NOT_RUNNING = "not_running"
+    NOT_MANAGED = "not_managed"  # running, but mcli did not start it
+    TIMEOUT = "timeout"
+
+
+def _pid_file() -> Path:
+    return get_data_dir() / FileNames.IPFS_DAEMON_PID
+
+
+def start_daemon() -> tuple[DaemonStart, int]:
+    """Start ``ipfs daemon`` in the background and wait until its API answers.
+
+    The daemon outlives this process on purpose: later ``mcli sync`` calls reuse
+    it. Its PID is recorded so that ``stop_daemon`` can stop it.
+    """
+    # start_new_session is POSIX-only (#190).
+    if sys.platform == "win32":
+        process = subprocess.Popen(
+            IpfsDefaults.DAEMON_COMMAND,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    else:
+        process = subprocess.Popen(
+            IpfsDefaults.DAEMON_COMMAND,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    try:
+        interval = IpfsDefaults.DAEMON_POLL_INTERVAL_MS / 1000.0
+        for _ in range(int(IpfsDefaults.DAEMON_STARTUP_TIMEOUT / interval)):
+            time.sleep(interval)
+            if process.poll() is not None:
+                return DaemonStart.EXITED, process.pid
+            if ipfs_daemon_running():
+                return DaemonStart.READY, process.pid
+        return DaemonStart.STARTING, process.pid
+    finally:
+        # Also runs on Ctrl+C during the wait, so a live daemon is never untracked.
+        if process.poll() is None:
+            _pid_file().write_text(str(process.pid))
+
+
+def _tracked_daemon() -> Optional[psutil.Process]:
+    """Return the daemon mcli started, or *None*.
+
+    The PID file can outlive the daemon and the OS can reuse the PID, so the
+    process must also look like ``ipfs daemon``.
+    """
+    try:
+        process = psutil.Process(int(_pid_file().read_text().strip()))
+        cmdline = process.cmdline()
+    except (OSError, ValueError, psutil.Error):
+        return None
+    binary, subcommand = IpfsDefaults.DAEMON_COMMAND
+    # An interpreter comes first when ``ipfs`` is a wrapper script.
+    is_ipfs = any(Path(arg).stem == binary for arg in cmdline[:2])
+    return process if is_ipfs and subcommand in cmdline else None
+
+
+def stop_daemon() -> DaemonStop:
+    """Stop the daemon mcli started. Never signal a process mcli did not start."""
+    process = _tracked_daemon()
+    if process is None:
+        _pid_file().unlink(missing_ok=True)
+        return DaemonStop.NOT_MANAGED if ipfs_daemon_running() else DaemonStop.NOT_RUNNING
+    try:
+        process.terminate()
+        process.wait(timeout=IpfsDefaults.DAEMON_STOP_TIMEOUT)
+    except psutil.NoSuchProcess:
+        pass
+    except psutil.TimeoutExpired:
+        # No SIGKILL: Kubo may still be flushing its datastore.
+        return DaemonStop.TIMEOUT
+    _pid_file().unlink(missing_ok=True)
+    return DaemonStop.STOPPED
+
+
+def run_daemon_foreground() -> int:
+    """Run ``ipfs daemon`` until it exits and return its exit code.
+
+    SIGTERM is forwarded, so stopping mcli does not orphan the daemon. Ctrl+C
+    reaches the daemon directly from the terminal; keep waiting while it shuts down.
+    """
+    process = subprocess.Popen(IpfsDefaults.DAEMON_COMMAND)
+    previous = signal.signal(signal.SIGTERM, lambda signum, frame: process.terminate())
+    try:
+        while True:
+            try:
+                return process.wait()
+            except KeyboardInterrupt:
+                continue
+    finally:
+        signal.signal(signal.SIGTERM, previous)

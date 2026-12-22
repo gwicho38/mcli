@@ -18,9 +18,11 @@ import click
 from rich.table import Table
 
 from mcli.lib.constants import FileNames, IpfsMessages, SyncMessages
+from mcli.lib.ipfs_utils import DaemonStart, DaemonStop
 from mcli.lib.ipfs_utils import ipfs_daemon_running as _ipfs_daemon_running
 from mcli.lib.ipfs_utils import ipfs_initialized as _ipfs_initialized
 from mcli.lib.ipfs_utils import ipfs_installed as _ipfs_installed
+from mcli.lib.ipfs_utils import run_daemon_foreground, start_daemon, stop_daemon
 from mcli.lib.paths import get_custom_commands_dir
 from mcli.lib.script_loader import ScriptLoader
 from mcli.lib.ui.styling import console, error, info, success, warning
@@ -32,6 +34,7 @@ def sync_group():
 
     Setup:
         init       Initialize and start IPFS daemon
+        stop       Stop the IPFS daemon that mcli started
         info       Show mcli configuration and paths
         teardown   Remove workflows directory
 
@@ -127,60 +130,54 @@ def sync_init(install: bool, foreground: bool):
     if foreground:
         info("Starting IPFS daemon in foreground (Ctrl+C to stop)...")
         console.print()
-        try:
-            subprocess.run(["ipfs", "daemon"])
-        except KeyboardInterrupt:
-            console.print("\n[dim]Daemon stopped.[/dim]")
+        exit_code = run_daemon_foreground()
+        console.print("\n[dim]Daemon stopped.[/dim]")
+        if exit_code != 0:
+            click.get_current_context().exit(1)
         return 0
+
+    info("Starting IPFS daemon in background...")
+    state, pid = start_daemon()
+    if state is DaemonStart.EXITED:
+        error(IpfsMessages.DAEMON_EXITED)
+        console.print(IpfsMessages.DAEMON_EXITED_HINT)
+        click.get_current_context().exit(1)
+    if state is DaemonStart.READY:
+        success(IpfsMessages.DAEMON_STARTED)
+        console.print()
+        console.print("[green]✓ IPFS is ready for workflow sync[/green]")
+        console.print(f"[dim]Daemon PID: {pid}[/dim]")
+        console.print("[dim]Try: mcli sync push[/dim]")
+        console.print(IpfsMessages.DAEMON_STOP_HINT)
     else:
-        info("Starting IPFS daemon in background...")
+        warning("Daemon started but may still be initializing...")
+        console.print("[dim]Check status with: mcli sync init[/dim]")
+    return 0
 
-        # Detach the daemon from this process group. start_new_session is
-        # POSIX-only; on Windows use CREATE_NEW_PROCESS_GROUP instead so the
-        # call doesn't raise (#190).
-        if sys.platform == "win32":
-            _detach_kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-        else:
-            _detach_kwargs = {"start_new_session": True}
 
-        # Start daemon in background
-        process = subprocess.Popen(
-            ["ipfs", "daemon"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **_detach_kwargs,
-        )
+@sync_group.command(name="stop")
+@click.pass_context
+def sync_stop(ctx: click.Context):
+    """🛑 Stop the IPFS daemon that mcli started.
 
-        # Save PID for tracking
-        pid_file = Path.home() / ".mcli" / "data" / "ipfs-daemon.pid"
-        pid_file.parent.mkdir(parents=True, exist_ok=True)
-        pid_file.write_text(str(process.pid))
+    A daemon that mcli did not start is left alone.
 
-        # Wait for daemon to start with health check
-        import time
-
-        import requests as _requests
-
-        for _ in range(10):
-            try:
-                response = _requests.get("http://127.0.0.1:5001/api/v0/id", timeout=2)
-                if response.ok:
-                    break
-            except Exception:
-                time.sleep(1)
-
-        if _ipfs_daemon_running():
-            success("IPFS daemon started!")
-            console.print()
-            console.print("[green]✓ IPFS is ready for workflow sync[/green]")
-            console.print(f"[dim]Daemon PID: {process.pid}[/dim]")
-            console.print("[dim]Try: mcli sync push[/dim]")
-            console.print("[dim]Stop with: pkill -f 'ipfs daemon'[/dim]")
-            return 0
-        else:
-            warning("Daemon started but may still be initializing...")
-            console.print("[dim]Check status with: mcli sync init[/dim]")
-            return 0
+    Examples:
+        mcli sync stop
+    """
+    result = stop_daemon()
+    if result is DaemonStop.STOPPED:
+        success(IpfsMessages.DAEMON_STOPPED)
+    elif result is DaemonStop.NOT_RUNNING:
+        info(IpfsMessages.DAEMON_STOP_NOT_RUNNING)
+    elif result is DaemonStop.NOT_MANAGED:
+        error(IpfsMessages.DAEMON_STOP_NOT_MANAGED)
+        console.print(IpfsMessages.DAEMON_STOP_NOT_MANAGED_HINT)
+        ctx.exit(1)
+    else:
+        error(IpfsMessages.DAEMON_STOP_TIMEOUT)
+        console.print(IpfsMessages.DAEMON_STOP_TIMEOUT_HINT)
+        ctx.exit(1)
 
 
 # ============================================================

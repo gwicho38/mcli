@@ -30,6 +30,7 @@ class TestEnsureDaemonRunning:
             patch("time.sleep"),
         ):
             mock_popen.return_value.pid = 12345
+            mock_popen.return_value.poll.return_value = None
             assert ensure_daemon_running() is True
 
     def test_initializes_repo_before_starting(self):
@@ -48,6 +49,7 @@ class TestEnsureDaemonRunning:
         ):
             mock_run.return_value = MagicMock(returncode=0)
             mock_popen.return_value.pid = 12345
+            mock_popen.return_value.poll.return_value = None
             assert ensure_daemon_running() is True
             # Verify ipfs init was called
             mock_run.assert_called_once()
