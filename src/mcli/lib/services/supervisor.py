@@ -12,7 +12,7 @@ from typing import Dict
 from mcli.lib.constants import ServiceDefaults
 from mcli.lib.logger.logger import get_logger
 from mcli.lib.services.config import ServiceConfig
-from mcli.lib.services.health import check_pid_alive
+from mcli.lib.services.health import check_service_process
 from mcli.lib.services.state import load_state, save_state
 
 logger = get_logger(__name__)
@@ -77,7 +77,7 @@ class ServiceSupervisor:
                 continue
 
             pid = state.pid
-            if pid and check_pid_alive(pid):
+            if pid and check_service_process(state):
                 continue
 
             # Process died — check restart policy

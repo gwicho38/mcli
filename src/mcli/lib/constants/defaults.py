@@ -145,6 +145,11 @@ class ServiceDefaults:
     LOG_TAIL_LINES = 50
     DEFAULT_HOST = "127.0.0.1"
     DEFAULT_PORT = 8000
+    # Process identity (PID reuse guard): allowed drift between the recorded and the
+    # current psutil create_time(), and the grace for legacy states that only have the
+    # whole-second wall-clock started_at.
+    CREATE_TIME_TOLERANCE = 2.0
+    LEGACY_START_GRACE = 5.0
 
 
 class IpfsDefaults:
