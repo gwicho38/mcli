@@ -134,7 +134,7 @@ class TestLinkCommand:
         monkeypatch.chdir(tmp_path)
 
         result = runner.invoke(source_group, ["link", "backup", "--source", str(shell_script)])
-        assert result.exit_code == 0  # Click exits 0, error shown via UI
+        assert result.exit_code == 1, result.output
 
 
 class TestUnlinkCommand:
@@ -181,3 +181,14 @@ class TestStatusCommand:
 
         result = runner.invoke(source_group, ["status"])
         assert result.exit_code == 0
+
+
+class TestLinkExitCodes:
+    """Regression (#284): a failing source link must exit non-zero."""
+
+    def test_link_missing_source_exits_1(self, runner, tmp_path, monkeypatch):
+        from mcli.app.source_sync_cmd import source_group
+
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(source_group, ["link", "x", "--source", str(tmp_path / "nope.py")])
+        assert result.exit_code == 1, result.output

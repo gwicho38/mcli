@@ -528,3 +528,284 @@ class TestSyncTeardownCommand:
 
             # Should handle the teardown
             assert result.exit_code in [0, 1]
+
+
+class TestSyncFailureExitCodes:
+    """Regression (#284): a failing sync command must exit non-zero.
+
+    Click discards a command's return value, so ``return 1`` exited 0.
+    """
+
+    @staticmethod
+    def _workflows_with_script(tmp_path):
+        workflows_dir = tmp_path / "workflows"
+        workflows_dir.mkdir()
+        (workflows_dir / "c.py").write_text(
+            "#!/usr/bin/env python3\n# @description: c\n# @version: 1.0.0\nprint('x')\n"
+        )
+        return workflows_dir
+
+    @staticmethod
+    def _workflows_with_lockfile(tmp_path):
+        workflows_dir = TestSyncFailureExitCodes._workflows_with_script(tmp_path)
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir):
+            assert CliRunner().invoke(sync_group, ["update"]).exit_code == 0
+        return workflows_dir
+
+    def test_init_exits_1_when_ipfs_not_installed(self):
+        with patch("mcli.app.sync_cmd._ipfs_installed", return_value=False):
+            result = CliRunner().invoke(sync_group, ["init"])
+        assert result.exit_code == 1, result.output
+        assert "not installed" in result.output.lower()
+
+    def test_init_install_exits_1_off_macos(self, monkeypatch):
+        monkeypatch.setattr("mcli.app.sync_cmd.sys.platform", "linux")
+        with patch("mcli.app.sync_cmd._ipfs_installed", return_value=False):
+            result = CliRunner().invoke(sync_group, ["init", "--install"])
+        assert result.exit_code == 1, result.output
+
+    def test_init_install_exits_1_when_brew_fails(self, monkeypatch):
+        monkeypatch.setattr("mcli.app.sync_cmd.sys.platform", "darwin")
+        with (
+            patch("mcli.app.sync_cmd._ipfs_installed", return_value=False),
+            patch("mcli.app.sync_cmd.subprocess.run", return_value=MagicMock(returncode=1)),
+        ):
+            result = CliRunner().invoke(sync_group, ["init", "--install"])
+        assert result.exit_code == 1, result.output
+
+    def test_init_exits_1_when_ipfs_init_fails(self):
+        with (
+            patch("mcli.app.sync_cmd._ipfs_installed", return_value=True),
+            patch("mcli.app.sync_cmd._ipfs_initialized", return_value=False),
+            patch(
+                "mcli.app.sync_cmd.subprocess.run",
+                return_value=MagicMock(returncode=1, stderr="boom"),
+            ),
+        ):
+            result = CliRunner().invoke(sync_group, ["init"])
+        assert result.exit_code == 1, result.output
+
+    def test_update_exits_1_when_lockfile_save_fails(self, tmp_path):
+        workflows_dir = self._workflows_with_script(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.app.sync_cmd.ScriptLoader.save_lockfile", return_value=False),
+        ):
+            result = CliRunner().invoke(sync_group, ["update"])
+        assert result.exit_code == 1, result.output
+
+    def test_diff_exits_1_without_lockfile(self, tmp_path):
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=tmp_path):
+            result = CliRunner().invoke(sync_group, ["diff"])
+        assert result.exit_code == 1, result.output
+
+    def test_diff_exits_0_with_lockfile(self, tmp_path):
+        workflows_dir = self._workflows_with_lockfile(tmp_path)
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir):
+            result = CliRunner().invoke(sync_group, ["diff"])
+        assert result.exit_code == 0, result.output
+
+    def test_show_exits_1_without_lockfile(self, tmp_path):
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=tmp_path):
+            result = CliRunner().invoke(sync_group, ["show"])
+        assert result.exit_code == 1, result.output
+
+    def test_show_exits_1_for_unknown_script(self, tmp_path):
+        workflows_dir = self._workflows_with_lockfile(tmp_path)
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir):
+            result = CliRunner().invoke(sync_group, ["show", "nosuch"])
+        assert result.exit_code == 1, result.output
+
+    def test_show_exits_0_for_known_script(self, tmp_path):
+        workflows_dir = self._workflows_with_lockfile(tmp_path)
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir):
+            result = CliRunner().invoke(sync_group, ["show", "c"])
+        assert result.exit_code == 0, result.output
+
+    def test_push_exits_1_without_lockfile(self, tmp_path):
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=tmp_path),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=True) as ensure,
+        ):
+            result = CliRunner().invoke(sync_group, ["push"])
+        assert result.exit_code == 1, result.output
+        ensure.assert_not_called()
+
+    def test_push_exits_1_when_daemon_unavailable(self, tmp_path):
+        workflows_dir = self._workflows_with_lockfile(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=False),
+        ):
+            result = CliRunner().invoke(sync_group, ["push"])
+        assert result.exit_code == 1, result.output
+
+    def test_push_exits_1_when_upload_fails(self, tmp_path):
+        workflows_dir = self._workflows_with_lockfile(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=True),
+            patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls,
+        ):
+            mock_cls.return_value.push.return_value = None
+            result = CliRunner().invoke(sync_group, ["push"])
+        assert result.exit_code == 1, result.output
+
+    def test_push_exits_0_on_success(self, tmp_path):
+        workflows_dir = self._workflows_with_lockfile(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=True),
+            patch("mcli.lib.ipns_manager.get_sync_key", return_value=None),
+            patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls,
+        ):
+            mock_cls.return_value.push.return_value = "QmCid"
+            result = CliRunner().invoke(sync_group, ["push"])
+        assert result.exit_code == 0, result.output
+
+    def test_pull_exits_1_when_cid_cannot_be_retrieved(self):
+        with patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls:
+            mock_cls.return_value.pull.return_value = None
+            result = CliRunner().invoke(sync_group, ["pull", "QmBogus"])
+        assert result.exit_code == 1, result.output
+
+    def test_pull_without_cid_exits_1_when_daemon_unavailable(self):
+        with (
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=False),
+            patch("mcli.lib.ipfs_sync.IPFSSync"),
+        ):
+            result = CliRunner().invoke(sync_group, ["pull"])
+        assert result.exit_code == 1, result.output
+
+    def test_pull_without_cid_exits_1_when_ipns_does_not_resolve(self):
+        with (
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=True),
+            patch("mcli.lib.ipns_manager.get_sync_key", return_value=None),
+            patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls,
+        ):
+            mock_cls.return_value.resolve_latest_cid.return_value = None
+            result = CliRunner().invoke(sync_group, ["pull"])
+        assert result.exit_code == 1, result.output
+
+    def test_pull_exits_1_when_script_hash_check_fails(self, tmp_path):
+        with patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls:
+            mock_cls.return_value.pull.return_value = {"commands": {}}
+            mock_cls.return_value.pull_workflows.side_effect = ValueError("hash mismatch")
+            result = CliRunner().invoke(
+                sync_group,
+                [
+                    "pull",
+                    "QmCid",
+                    "-o",
+                    str(tmp_path / "out.json"),
+                    "-w",
+                    str(tmp_path / "wf"),
+                ],
+            )
+        assert result.exit_code == 1, result.output
+
+    def test_pull_exits_0_on_success(self, tmp_path):
+        with patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls:
+            mock_cls.return_value.pull.return_value = {"commands": {}}
+            result = CliRunner().invoke(
+                sync_group, ["pull", "QmCid", "-o", str(tmp_path / "out.json")]
+            )
+        assert result.exit_code == 0, result.output
+
+    def test_verify_exits_1_when_cid_not_accessible(self):
+        with patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls:
+            mock_cls.return_value.verify_cid.return_value = False
+            result = CliRunner().invoke(sync_group, ["verify", "QmBogus"])
+        assert result.exit_code == 1, result.output
+
+    def test_verify_exits_0_when_cid_accessible(self):
+        with patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls:
+            mock_cls.return_value.verify_cid.return_value = True
+            result = CliRunner().invoke(sync_group, ["verify", "QmCid"])
+        assert result.exit_code == 0, result.output
+
+    def test_now_exits_1_without_scripts(self, tmp_path):
+        with patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=tmp_path):
+            result = CliRunner().invoke(sync_group, ["now"])
+        assert result.exit_code == 1, result.output
+
+    def test_now_exits_1_when_lockfile_save_fails(self, tmp_path):
+        workflows_dir = self._workflows_with_script(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.app.sync_cmd.ScriptLoader.save_lockfile", return_value=False),
+        ):
+            result = CliRunner().invoke(sync_group, ["now"])
+        assert result.exit_code == 1, result.output
+
+    def test_now_exits_1_when_push_fails(self, tmp_path):
+        workflows_dir = self._workflows_with_script(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=True),
+            patch("mcli.lib.ipfs_sync.IPFSSync") as mock_cls,
+        ):
+            mock_cls.return_value.push.return_value = None
+            result = CliRunner().invoke(sync_group, ["now"])
+        assert result.exit_code == 1, result.output
+
+    def test_now_without_daemon_still_exits_0(self, tmp_path):
+        """Out of scope for #284: a lockfile-only sync stays a success."""
+        workflows_dir = self._workflows_with_script(tmp_path)
+        with (
+            patch("mcli.app.sync_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.lib.ipfs_utils.ensure_daemon_running", return_value=False),
+        ):
+            result = CliRunner().invoke(sync_group, ["now"])
+        assert result.exit_code == 0, result.output
+
+    @staticmethod
+    def _teardown_patches(home):
+        return (
+            patch("mcli.lib.paths.is_git_repository", return_value=False),
+            patch("mcli.lib.paths.get_mcli_home", return_value=home),
+        )
+
+    def test_teardown_answer_no_exits_0_and_keeps_files(self, tmp_path):
+        workflows_dir = tmp_path / "workflows"
+        workflows_dir.mkdir()
+        (workflows_dir / "keep.py").write_text("# keep")
+        git_patch, home_patch = self._teardown_patches(tmp_path)
+        with git_patch, home_patch:
+            result = CliRunner().invoke(sync_group, ["teardown", "--global"], input="n\n")
+        assert result.exit_code == 0, result.output
+        assert (workflows_dir / "keep.py").exists()
+
+    def test_teardown_exits_1_when_removal_fails(self, tmp_path):
+        workflows_dir = tmp_path / "workflows"
+        workflows_dir.mkdir()
+        git_patch, home_patch = self._teardown_patches(tmp_path)
+        with (
+            git_patch,
+            home_patch,
+            patch("mcli.app.sync_cmd.shutil.rmtree", side_effect=OSError("denied")),
+        ):
+            result = CliRunner().invoke(sync_group, ["teardown", "--global", "--force"])
+        assert result.exit_code == 1, result.output
+
+    def test_key_gen_exits_1_when_key_exists(self, tmp_path):
+        with patch("mcli.lib.sync_key_store.get_mcli_home", return_value=tmp_path):
+            assert CliRunner().invoke(sync_group, ["key", "gen"]).exit_code == 0
+            result = CliRunner().invoke(sync_group, ["key", "gen"])
+        assert result.exit_code == 1, result.output
+
+    def test_key_set_exits_1_for_invalid_key(self, tmp_path):
+        with patch("mcli.lib.sync_key_store.get_mcli_home", return_value=tmp_path):
+            result = CliRunner().invoke(sync_group, ["key", "set", "bad"])
+        assert result.exit_code == 1, result.output
+
+    def test_key_set_exits_0_for_valid_key(self, tmp_path):
+        with patch("mcli.lib.sync_key_store.get_mcli_home", return_value=tmp_path):
+            result = CliRunner().invoke(sync_group, ["key", "set", "a" * 64])
+        assert result.exit_code == 0, result.output
+
+    def test_key_show_exits_1_without_key(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("MCLI_SYNC_KEY", raising=False)
+        with patch("mcli.lib.sync_key_store.get_mcli_home", return_value=tmp_path):
+            result = CliRunner().invoke(sync_group, ["key", "show"])
+        assert result.exit_code == 1, result.output

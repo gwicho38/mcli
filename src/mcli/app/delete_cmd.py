@@ -69,7 +69,8 @@ def find_command_file(commands_dir: Path, command_name: str) -> Optional[Path]:
     is_flag=True,
     help="Remove from global commands instead of local",
 )
-def delete(command_name: str, yes: bool, is_global: bool) -> int:
+@click.pass_context
+def delete(ctx: click.Context, command_name: str, yes: bool, is_global: bool) -> int:
     """🗑️ Delete a workflow command.
 
     Removes native script files (.py, .sh, .js, .ts, .ipynb) or legacy JSON commands.
@@ -89,7 +90,7 @@ def delete(command_name: str, yes: bool, is_global: bool) -> int:
         console.print(f"[red]Command '{command_name}' not found.[/red]")
         scope = "global" if is_global else "local"
         console.print(f"[dim]Searched in: {commands_dir} ({scope})[/dim]")
-        return 1
+        ctx.exit(1)
 
     # Show file info
     file_type = command_file.suffix.lstrip(".")
@@ -111,7 +112,7 @@ def delete(command_name: str, yes: bool, is_global: bool) -> int:
     except Exception as e:
         logger.error(f"Failed to delete command file {command_file}: {e}")
         console.print(f"[red]Failed to delete command: {e}[/red]")
-        return 1
+        ctx.exit(1)
 
 
 # Aliases for backward compatibility

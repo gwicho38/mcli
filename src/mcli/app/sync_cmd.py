@@ -56,7 +56,8 @@ def sync_group():
 @sync_group.command(name="init")
 @click.option("--install", "-i", is_flag=True, help="Install IPFS if not present (requires brew)")
 @click.option("--foreground", "-f", is_flag=True, help="Run daemon in foreground (blocking)")
-def sync_init(install: bool, foreground: bool):
+@click.pass_context
+def sync_init(ctx: click.Context, install: bool, foreground: bool):
     """🚀 Initialize and start the IPFS daemon.
 
     This command sets up IPFS for workflow synchronization:
@@ -75,7 +76,7 @@ def sync_init(install: bool, foreground: bool):
             if sys.platform != "darwin":
                 error("Auto-install only supported on macOS. Please install IPFS manually:")
                 console.print("  https://docs.ipfs.tech/install/command-line/")
-                return 1
+                ctx.exit(1)
 
             info("Installing IPFS via Homebrew...")
             result = subprocess.run(
@@ -85,7 +86,7 @@ def sync_init(install: bool, foreground: bool):
             if result.returncode != 0:
                 error("Failed to install IPFS via brew.")
                 console.print("[dim]Try: brew install ipfs[/dim]")
-                return 1
+                ctx.exit(1)
             success("IPFS installed successfully!")
         else:
             error("IPFS is not installed.")
@@ -98,7 +99,7 @@ def sync_init(install: bool, foreground: bool):
             console.print("[dim]Or run: mcli sync init --install[/dim]")
             console.print()
             console.print(IpfsMessages.SETUP_HINT)
-            return 1
+            ctx.exit(1)
 
     success("IPFS is installed")
 
@@ -113,7 +114,7 @@ def sync_init(install: bool, foreground: bool):
         if init_result.returncode != 0:
             error("Failed to initialize IPFS.")
             console.print(f"[dim]{init_result.stderr}[/dim]")
-            return 1
+            ctx.exit(1)
         success("IPFS initialized!")
     else:
         info("IPFS already initialized")
@@ -133,7 +134,7 @@ def sync_init(install: bool, foreground: bool):
         exit_code = run_daemon_foreground()
         console.print("\n[dim]Daemon stopped.[/dim]")
         if exit_code != 0:
-            click.get_current_context().exit(1)
+            ctx.exit(1)
         return 0
 
     info("Starting IPFS daemon in background...")
@@ -141,7 +142,7 @@ def sync_init(install: bool, foreground: bool):
     if state is DaemonStart.EXITED:
         error(IpfsMessages.DAEMON_EXITED)
         console.print(IpfsMessages.DAEMON_EXITED_HINT)
-        click.get_current_context().exit(1)
+        ctx.exit(1)
     if state is DaemonStart.READY:
         success(IpfsMessages.DAEMON_STARTED)
         console.print()
@@ -264,7 +265,8 @@ def sync_status(is_global: bool):
 @click.option(
     "--global", "-g", "is_global", is_flag=True, help="Update global lockfile instead of local"
 )
-def sync_update(is_global: bool):
+@click.pass_context
+def sync_update(ctx: click.Context, is_global: bool):
     """🔒 Update the workflows lockfile with current script state.
 
     Regenerates workflows.lock.json from the current script files,
@@ -289,12 +291,13 @@ def sync_update(is_global: bool):
         return 0
     else:
         error("Failed to update lockfile.")
-        return 1
+        ctx.exit(1)
 
 
 @sync_group.command(name="diff")
 @click.option("--global", "-g", "is_global", is_flag=True, help="Diff global workflows")
-def sync_diff(is_global: bool):
+@click.pass_context
+def sync_diff(ctx: click.Context, is_global: bool):
     """📝 Show differences between current scripts and lockfile.
 
     Compares current script state against the lockfile and shows
@@ -310,7 +313,7 @@ def sync_diff(is_global: bool):
     lockfile = loader.load_lockfile()
     if not lockfile:
         warning("No lockfile found. Run 'mcli sync update' to create one.")
-        return 1
+        ctx.exit(1)
 
     verification = loader.verify_lockfile()
     locked_commands = lockfile.get("commands", {})
@@ -373,7 +376,8 @@ def sync_diff(is_global: bool):
 @sync_group.command(name="show")
 @click.argument("name", required=False)
 @click.option("--global", "-g", "is_global", is_flag=True, help="Show global lockfile")
-def sync_show(name: Optional[str], is_global: bool):
+@click.pass_context
+def sync_show(ctx: click.Context, name: Optional[str], is_global: bool):
     """👁️ Show lockfile contents or details for a specific script.
 
     If NAME is provided, shows detailed info for that script.
@@ -390,13 +394,13 @@ def sync_show(name: Optional[str], is_global: bool):
     lockfile = loader.load_lockfile()
     if not lockfile:
         warning("No lockfile found. Run 'mcli sync update' to create one.")
-        return 1
+        ctx.exit(1)
 
     if name:
         commands = lockfile.get("commands", {})
         if name not in commands:
             error(f"Script '{name}' not found in lockfile.")
-            return 1
+            ctx.exit(1)
 
         script_info = commands[name]
         console.print(f"[cyan]Script: {name}[/cyan]\n")
@@ -416,7 +420,8 @@ def sync_show(name: Optional[str], is_global: bool):
 @sync_group.command(name="push")
 @click.option("--global", "-g", "global_mode", is_flag=True, help="Push global commands")
 @click.option("--description", "-d", help="Description for this sync")
-def sync_push_command(global_mode: bool, description: str):
+@click.pass_context
+def sync_push_command(ctx: click.Context, global_mode: bool, description: str):
     """⬆️ Push workflow state to IPFS.
 
     Uploads your current command lockfile to IPFS and returns an immutable
@@ -439,12 +444,12 @@ def sync_push_command(global_mode: bool, description: str):
     if not lockfile_path.exists():
         error(SyncMessages.LOCKFILE_NOT_FOUND.format(path=lockfile_path))
         info(SyncMessages.RUN_UPDATE_LOCKFILE)
-        return
+        ctx.exit(1)
 
     # Auto-ensure daemon is running
     if not ensure_daemon_running():
         error(SyncMessages.DAEMON_START_FAILED)
-        return
+        ctx.exit(1)
 
     info(SyncMessages.UPLOADING_TO_IPFS)
 
@@ -471,6 +476,7 @@ def sync_push_command(global_mode: bool, description: str):
                 info(SyncMessages.RETRIEVE_COMMAND.format(cid=cid))
     else:
         error(SyncMessages.FAILED_PUSH_IPFS)
+        ctx.exit(1)
 
 
 @sync_group.command(name="pull")
@@ -484,7 +490,9 @@ def sync_push_command(global_mode: bool, description: str):
     type=click.Path(path_type=Path, file_okay=False),
     help="Reconstruct script files into this directory (per-script CIDs in manifest)",
 )
+@click.pass_context
 def sync_pull_command(
+    ctx: click.Context,
     cid: Optional[str],
     output: Optional[Path],
     no_verify: bool,
@@ -517,7 +525,7 @@ def sync_pull_command(
         # so that --workflows-dir extraction also works for IPNS-resolved pulls.
         if not ensure_daemon_running():
             error(SyncMessages.DAEMON_START_FAILED)
-            return
+            ctx.exit(1)
 
         info(SyncMessages.IPNS_RESOLVING)
         cid = ipfs.resolve_latest_cid(scope="global", repo_name=repo)
@@ -532,7 +540,7 @@ def sync_pull_command(
             else:
                 error(SyncMessages.IPNS_RESOLVE_FAILED)
                 console.print(SyncMessages.IPNS_PULL_HINT)
-            return
+            ctx.exit(1)
 
     # Explicit or just-resolved CID — retrieve it
     info(SyncMessages.RETRIEVING_FROM_IPFS.format(cid=cid))
@@ -566,7 +574,7 @@ def sync_pull_command(
                 written = ipfs.pull_workflows(cid, workflows_dir, verify=not no_verify)
             except ValueError as exc:
                 error(f"Hash verification failed: {exc}")
-                return
+                ctx.exit(1)
             if written:
                 success(f"Restored {len(written)} script file(s) to {workflows_dir}")
                 for path in written:
@@ -578,6 +586,7 @@ def sync_pull_command(
     else:
         error(SyncMessages.FAILED_RETRIEVE_IPFS)
         info(SyncMessages.CID_INVALID_OR_NOT_PROPAGATED)
+        ctx.exit(1)
 
 
 @sync_group.command(name="history")
@@ -617,7 +626,8 @@ def sync_history_command(limit: int):
 
 @sync_group.command(name="verify")
 @click.argument("cid")
-def sync_verify_command(cid: str):
+@click.pass_context
+def sync_verify_command(ctx: click.Context, cid: str):
     """✅ Verify that a CID is accessible on IPFS.
 
     Checks if the given CID can be retrieved from IPFS gateways.
@@ -636,12 +646,14 @@ def sync_verify_command(cid: str):
     else:
         error(SyncMessages.CID_NOT_ACCESSIBLE)
         info(SyncMessages.PROPAGATION_DELAY_NOTE)
+        ctx.exit(1)
 
 
 @sync_group.command(name="now")
 @click.option("--global", "-g", "is_global", is_flag=True, help="Sync global workflows")
 @click.option("--description", "-d", help="Description for IPFS sync")
-def sync_now(is_global: bool, description: str):
+@click.pass_context
+def sync_now(ctx: click.Context, is_global: bool, description: str):
     """⚡ Update lockfile and push to IPFS in one command.
 
     Combines 'update' and 'push' into a single operation:
@@ -661,13 +673,13 @@ def sync_now(is_global: bool, description: str):
     scripts = loader.discover_scripts()
     if not scripts:
         warning(f"No {scope} workflow scripts found.")
-        return 1
+        ctx.exit(1)
 
     # Step 2: Update lockfile
     info(f"🔒 Updating {scope} lockfile...")
     if not loader.save_lockfile():
         error("Failed to update lockfile.")
-        return 1
+        ctx.exit(1)
     success(f"Updated lockfile with {len(scripts)} script(s)")
 
     # Step 3: Push to IPFS
@@ -694,7 +706,7 @@ def sync_now(is_global: bool, description: str):
             console.print("[dim]Teammates can pull latest with: mcli sync pull[/dim]")
     else:
         error("Failed to push to IPFS.")
-        return 1
+        ctx.exit(1)
 
     return 0
 
@@ -713,7 +725,8 @@ def sync_now(is_global: bool, description: str):
     help="Teardown global workflows directory",
 )
 @click.option("--force", "-f", is_flag=True, help="Skip confirmation prompt")
-def sync_teardown(is_global: bool, force: bool):
+@click.pass_context
+def sync_teardown(ctx: click.Context, is_global: bool, force: bool):
     """🗑️ Remove workflows directory and configuration.
 
     This will delete all custom workflows and configuration.
@@ -760,7 +773,7 @@ def sync_teardown(is_global: bool, force: bool):
         success(f"Removed workflows directory: {workflows_dir}")
     except Exception as e:
         error(f"Failed to remove directory: {e}")
-        return 1
+        ctx.exit(1)
 
     return 0
 
@@ -873,7 +886,8 @@ def _mask_key(key: str) -> str:
 @sync_key_group.command(name="gen")
 @click.option("--force", "-f", is_flag=True, help="Overwrite an existing key")
 @click.option("--show", is_flag=True, help="Print the full key (default masks it)")
-def sync_key_gen(force: bool, show: bool):
+@click.pass_context
+def sync_key_gen(ctx: click.Context, force: bool, show: bool):
     """Generate and persist a new 64-char hex sync key.
 
     Examples:
@@ -889,7 +903,7 @@ def sync_key_gen(force: bool, show: bool):
     except FileExistsError:
         error("A sync key is already configured.")
         info("Use --force to overwrite, or 'mcli sync key show' to view it.")
-        return 1
+        ctx.exit(1)
 
     success(f"Generated sync key at {store.path}")
     if show:
@@ -905,7 +919,8 @@ def sync_key_gen(force: bool, show: bool):
 
 @sync_key_group.command(name="set")
 @click.argument("key")
-def sync_key_set(key: str):
+@click.pass_context
+def sync_key_set(ctx: click.Context, key: str):
     """Persist an existing 64-char hex sync key.
 
     Use this on a second host after copying the key generated on the
@@ -917,14 +932,15 @@ def sync_key_set(key: str):
         SyncKeyStore().set(key.strip())
     except ValueError as exc:
         error(str(exc))
-        return 1
+        ctx.exit(1)
     success("Sync key stored.")
     return 0
 
 
 @sync_key_group.command(name="show")
 @click.option("--reveal", is_flag=True, help="Print the full key (default masks it)")
-def sync_key_show(reveal: bool):
+@click.pass_context
+def sync_key_show(ctx: click.Context, reveal: bool):
     """Show the currently configured sync key (masked unless --reveal)."""
     from mcli.lib.sync_key_store import SyncKeyStore
 
@@ -934,7 +950,7 @@ def sync_key_show(reveal: bool):
     if not env_value and not stored:
         info("No sync key configured.")
         console.print("[dim]Generate one with: mcli sync key gen[/dim]")
-        return 1
+        ctx.exit(1)
 
     if env_value:
         label = "MCLI_SYNC_KEY env var (overrides on-disk value)"

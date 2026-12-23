@@ -70,7 +70,9 @@ def get_workspace_workflows_dir(workspace_path: Path) -> Path:
     help="Destination workspace directory (moves to its .mcli/workflows/)",
 )
 @click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompt")
+@click.pass_context
 def mv(
+    ctx: click.Context,
     from_name: str,
     to_name: Optional[str],
     from_global: bool,
@@ -99,14 +101,14 @@ def mv(
         if to_name_path.is_dir() or to_name.endswith("/"):
             if workspace:
                 console.print(MM.CONFLICTING_OPTIONS)
-                return 1
+                ctx.exit(1)
             # Resolve the path and use it as workspace
             if to_name_path.is_dir():
                 workspace = str(to_name_path.resolve())
             else:
                 # Path ends with / but doesn't exist yet - error
                 console.print(f"[red]Error:[/red] Directory does not exist: {to_name}")
-                return 1
+                ctx.exit(1)
             # Keep the original command name
             to_name = from_name
 
@@ -117,7 +119,7 @@ def mv(
     # Validate conflicting options
     if workspace and to_global:
         console.print(MM.CONFLICTING_OPTIONS)
-        return 1
+        ctx.exit(1)
 
     # Get source directory
     source_dir = get_custom_commands_dir(global_mode=from_global)
@@ -135,7 +137,7 @@ def mv(
     if not source_file:
         console.print(MM.COMMAND_NOT_FOUND.format(name=from_name))
         console.print(MM.SEARCHED_IN.format(path=source_dir))
-        return 1
+        ctx.exit(1)
 
     # Determine destination path (preserve extension)
     dest_file = dest_dir / f"{to_name}{source_file.suffix}"
@@ -149,7 +151,7 @@ def mv(
     if dest_file.exists():
         console.print(MM.ALREADY_EXISTS.format(name=to_name))
         console.print(MM.PATH_DISPLAY.format(path=dest_file))
-        return 1
+        ctx.exit(1)
 
     # Describe the operation
     if workspace:
@@ -207,4 +209,4 @@ def mv(
     except Exception as e:
         console.print(MM.MOVE_FAILED.format(error=e))
         logger.exception("Failed to move command")
-        return 1
+        ctx.exit(1)
