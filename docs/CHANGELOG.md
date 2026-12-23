@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `mcli services stop`, `start` and `list` check the process creation time, so a PID reused by an unrelated process is never signaled or reported as the service.
+- `mcli sync`, `edit`, `mv`, `rm`, `list` and `source link` exit non-zero when they fail. They exited 0 before.
 - mcli tracks every IPFS daemon it starts, reports a daemon that exits during startup, and forwards SIGTERM in `mcli sync init --foreground`.
 - A shell workflow installs its own Python CLI when `@requires` names that command and the command is not on PATH. `gallery_dl` installs `gallery-dl`. System tools and prose in `@requires` are left as they are.
 

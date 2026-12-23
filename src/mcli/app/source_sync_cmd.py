@@ -140,7 +140,8 @@ def source_group():
 @click.argument("command_name")
 @click.option("--source", "-s", "source_path", required=True, help="Path to Python source file")
 @click.option("--global", "-g", "global_mode", is_flag=True, help="Use global workflows")
-def link_cmd(command_name: str, source_path: str, global_mode: bool):
+@click.pass_context
+def link_cmd(ctx: click.Context, command_name: str, source_path: str, global_mode: bool):
     """Link a command to a Python source file.
 
     Creates a bidirectional link between a .py source file and its
@@ -153,11 +154,11 @@ def link_cmd(command_name: str, source_path: str, global_mode: bool):
     src = Path(source_path).resolve()
     if not src.exists():
         error(f"Source file not found: {src}")
-        return
+        ctx.exit(1)
 
     if not src.suffix == ".py":
         error("Only Python (.py) source files are supported")
-        return
+        ctx.exit(1)
 
     workflows_dir = _resolve_workflows_dir(global_mode)
     if not workflows_dir.exists():

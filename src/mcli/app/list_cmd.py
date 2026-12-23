@@ -40,7 +40,8 @@ logger = get_logger(__name__)
     is_flag=True,
     help="List registered workspaces instead of workflows",
 )
-def list_cmd(show_all: bool, as_json: bool, is_global: bool, workspaces: bool):
+@click.pass_context
+def list_cmd(ctx: click.Context, show_all: bool, as_json: bool, is_global: bool, workspaces: bool):
     """📋 List all available workflow commands.
 
     By default, shows workflows from the current workspace (local if in git repo,
@@ -77,7 +78,7 @@ def list_cmd(show_all: bool, as_json: bool, is_global: bool, workspaces: bool):
 
     except Exception as e:
         console.print(f"[red]Error: {e}[/red]")
-        return 1
+        ctx.exit(1)
 
 
 def _list_workspaces(as_json: bool):

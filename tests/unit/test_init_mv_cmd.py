@@ -291,3 +291,62 @@ class TestMvCommandRename:
 
             assert result.exit_code == 0
             assert "Nothing to do" in result.output or "same" in result.output.lower()
+
+
+class TestMvExitCodes:
+    """Regression (#284): a failing mv must exit non-zero."""
+
+    @pytest.fixture
+    def workflows(self, tmp_path):
+        workflows_dir = tmp_path / "workflows"
+        workflows_dir.mkdir()
+        (workflows_dir / "src-cmd.py").write_text("print('src')\n")
+        (workflows_dir / "taken.py").write_text("print('taken')\n")
+        return workflows_dir
+
+    def _invoke(self, workflows_dir, args, **kwargs):
+        with (
+            patch("mcli.app.mv_cmd.get_custom_commands_dir", return_value=workflows_dir),
+            patch("mcli.app.mv_cmd.get_command_manager"),
+        ):
+            return CliRunner().invoke(mv, args, **kwargs)
+
+    def test_mv_missing_command_exits_1(self, workflows):
+        result = self._invoke(workflows, ["nosuch", "other"])
+        assert result.exit_code == 1, result.output
+
+    def test_mv_existing_destination_exits_1(self, workflows):
+        result = self._invoke(workflows, ["src-cmd", "taken", "-y"])
+        assert result.exit_code == 1, result.output
+        assert (workflows / "src-cmd.py").exists()
+
+    def test_mv_missing_directory_destination_exits_1(self, workflows, tmp_path):
+        result = self._invoke(workflows, ["src-cmd", str(tmp_path / "nodir") + "/"])
+        assert result.exit_code == 1, result.output
+
+    def test_mv_workspace_and_to_global_exits_1(self, workflows, tmp_path):
+        result = self._invoke(workflows, ["src-cmd", "-w", str(tmp_path), "--to-global"])
+        assert result.exit_code == 1, result.output
+
+    def test_mv_directory_and_workspace_option_exits_1(self, workflows, tmp_path):
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        other = tmp_path / "other"
+        other.mkdir()
+        result = self._invoke(workflows, ["src-cmd", str(dest), "-w", str(other)])
+        assert result.exit_code == 1, result.output
+
+    def test_mv_failed_move_exits_1(self, workflows):
+        with patch("mcli.app.mv_cmd.shutil.move", side_effect=OSError("denied")):
+            result = self._invoke(workflows, ["src-cmd", "renamed", "-y"])
+        assert result.exit_code == 1, result.output
+
+    def test_mv_answer_no_exits_0(self, workflows):
+        result = self._invoke(workflows, ["src-cmd", "renamed"], input="n\n")
+        assert result.exit_code == 0, result.output
+        assert (workflows / "src-cmd.py").exists()
+
+    def test_mv_success_exits_0(self, workflows):
+        result = self._invoke(workflows, ["src-cmd", "renamed", "-y"])
+        assert result.exit_code == 0, result.output
+        assert (workflows / "renamed.py").exists()

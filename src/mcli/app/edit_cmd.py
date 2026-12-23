@@ -42,7 +42,8 @@ def find_native_script(workflows_dir: Path, command_name: str) -> Path | None:
 @click.option(
     "--global", "-g", "is_global", is_flag=True, help="Edit global command instead of local"
 )
-def edit(command_name, editor, is_global):
+@click.pass_context
+def edit(ctx: click.Context, command_name, editor, is_global):
     """✏️ Edit a command interactively using $EDITOR.
 
     Opens the command's script file in your preferred editor.
@@ -75,7 +76,7 @@ def edit(command_name, editor, is_global):
         else:
             console.print(EM.EDITED_FILE.format(filename=script_file.name))
 
-        return result.returncode
+        ctx.exit(result.returncode)
 
     # Fall back to legacy JSON command
     manager = get_command_manager(global_mode=is_global)
@@ -85,7 +86,7 @@ def edit(command_name, editor, is_global):
         console.print(EM.COMMAND_NOT_FOUND.format(name=command_name))
         console.print(EM.SEARCHED_IN.format(path=workflows_dir))
         console.print(EM.LOOKING_FOR_EXTENSIONS)
-        return 1
+        ctx.exit(1)
 
     # Legacy JSON handling
     try:
@@ -93,13 +94,13 @@ def edit(command_name, editor, is_global):
             command_data = json.load(f)
     except Exception as e:
         console.print(EM.FAILED_TO_LOAD.format(error=e))
-        return 1
+        ctx.exit(1)
 
     code = command_data.get("code", "")
 
     if not code:
         console.print(EM.NO_CODE.format(name=command_name))
-        return 1
+        ctx.exit(1)
 
     console.print(EM.OPENING_IN_EDITOR.format(editor=editor))
     console.print(EM.LEGACY_JSON_NOTE)
@@ -134,7 +135,7 @@ def edit(command_name, editor, is_global):
             console.print(EM.SYNTAX_ERROR.format(error=e))
             should_save = Prompt.ask("Save anyway?", choices=["y", "n"], default="n")
             if should_save.lower() != "y":
-                return 1
+                ctx.exit(1)
 
         # Update the command
         command_data["code"] = new_code
