@@ -213,6 +213,7 @@ class ServiceManager:
                 state.stopped_at = datetime.now().strftime(DateFormats.ISO_8601)
                 state.pid = None
                 save_state(state)
+                self._remove_pid(name)
 
         return {
             "name": state.name,

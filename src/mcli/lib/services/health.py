@@ -131,11 +131,12 @@ def check_process_identity(
 def check_service_process(state: Optional["ServiceState"], pid: Optional[int] = None) -> bool:
     """Check that *pid* (default ``state.pid``) is alive and is the process in *state*.
 
-    The recorded identity (create time, start time) applies only when *state* tracks
-    the same PID; otherwise only liveness can be checked.
+    The recorded identity (create time, start time) applies even when *state* no
+    longer tracks *pid* (a status check clears ``state.pid``), because the PID file and
+    the identity are written by the same start. Without a state only liveness is checked.
     """
-    if pid is None:
-        pid = state.pid if state else None
-    if state is None or state.pid != pid:
+    if state is None:
         return check_process_identity(pid)
+    if pid is None:
+        pid = state.pid
     return check_process_identity(pid, state.create_time, state.started_at)

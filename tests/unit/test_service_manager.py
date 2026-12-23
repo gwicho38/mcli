@@ -302,3 +302,26 @@ class TestPidReuse:
         mgr.start_service(ServiceConfig(name="rec", command="echo hi"))
 
         assert load_state("rec").create_time == pytest.approx(create_time)
+
+    def test_stop_after_status_spares_reused_pid(self, mgr, svc_dirs, sleeper):
+        # `services list` marks the service stopped and clears state.pid; the PID file
+        # must not let a later `services stop` signal the process that reused the PID.
+        proc, create_time = sleeper
+        _save_running(svc_dirs, "stale", proc.pid, create_time=create_time - 100)
+
+        assert mgr.get_service_status("stale")["status"] == "stopped"
+        assert mgr.stop_service("stale", timeout=1) is True
+
+        assert proc.poll() is None, "unrelated process was signaled"
+        assert not (svc_dirs["pids"] / "stale.pid").exists()
+
+    @patch("mcli.lib.services.manager.subprocess.Popen")
+    def test_start_after_status_ignores_reused_pid(self, mock_popen, mgr, svc_dirs, sleeper):
+        proc, create_time = sleeper
+        _save_running(svc_dirs, "stale", proc.pid, create_time=create_time - 100)
+        mock_popen.return_value = MagicMock(pid=proc.pid + 100000)
+
+        assert mgr.get_service_status("stale")["status"] == "stopped"
+        assert (
+            mgr.start_service(ServiceConfig(name="stale", command="echo hi")) == proc.pid + 100000
+        )
