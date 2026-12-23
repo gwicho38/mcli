@@ -27,6 +27,7 @@ class ServiceState:
     last_health_check: Optional[str] = None
     health_status: Optional[str] = None  # healthy | unhealthy | unknown
     config: Optional[dict] = field(default_factory=dict)
+    create_time: Optional[float] = None  # psutil create_time() of the started process
 
 
 def _state_path(name: str) -> Path:

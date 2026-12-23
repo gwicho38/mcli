@@ -160,3 +160,52 @@ class TestServicesLogs:
 
         result = runner.invoke(services, ["logs", "nope"])
         assert result.exit_code != 0
+
+
+class TestServicesPidReuse:
+    """CLI view of a PID reused by an unrelated process (#283)."""
+
+    @pytest.fixture
+    def stale(self, svc_dirs):
+        import subprocess
+        import sys
+
+        import psutil
+
+        from mcli.lib.services.state import save_state
+
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True
+        )
+        create_time = psutil.Process(proc.pid).create_time()
+        (svc_dirs["pids"] / "stale.pid").write_text(str(proc.pid))
+        save_state(
+            ServiceState(
+                name="stale",
+                status="running",
+                pid=proc.pid,
+                create_time=create_time - 100,
+                config={"command": "echo hi"},
+            )
+        )
+        yield proc
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+
+    def test_list_shows_stopped(self, runner, stale):
+        result = runner.invoke(services, ["list"])
+        assert result.exit_code == 0
+        assert "stopped" in result.output
+        assert "running" not in result.output
+
+    @patch("mcli.lib.services.manager.subprocess.Popen")
+    def test_start_does_not_report_already_running(self, mock_popen, runner, stale):
+        mock_popen.return_value = MagicMock(pid=stale.pid + 100000)
+
+        result = runner.invoke(services, ["start", "stale"])
+
+        assert result.exit_code == 0, result.output
+        assert "already running" not in result.output
+        assert str(stale.pid + 100000) in result.output
+        assert stale.poll() is None

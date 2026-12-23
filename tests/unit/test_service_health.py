@@ -4,7 +4,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mcli.lib.services.health import check_callable_health, check_http_health, check_pid_alive
+from mcli.lib.services.health import (
+    check_callable_health,
+    check_http_health,
+    check_pid_alive,
+    check_process_identity,
+    get_process_create_time,
+)
 
 
 class TestHTTPHealth:
@@ -67,6 +73,56 @@ class TestPIDAlive:
         mock_exists.return_value = True
         mock_process.side_effect = psutil.AccessDenied(1234)
         assert check_pid_alive(1234) is False
+
+
+class TestProcessIdentity:
+    """PID plus create time identifies a process; a live PID alone does not (#283)."""
+
+    @pytest.fixture
+    def alive(self, monkeypatch):
+        monkeypatch.setattr("mcli.lib.services.health.check_pid_alive", lambda pid: True)
+
+    def _create_time(self, monkeypatch, value):
+        monkeypatch.setattr("mcli.lib.services.health.get_process_create_time", lambda pid: value)
+
+    def test_dead_pid(self, monkeypatch):
+        monkeypatch.setattr("mcli.lib.services.health.check_pid_alive", lambda pid: False)
+        assert check_process_identity(1234, create_time=100.0) is False
+
+    def test_no_identity_is_plain_alive_check(self, alive):
+        assert check_process_identity(1234) is True
+
+    def test_matching_create_time(self, alive, monkeypatch):
+        self._create_time(monkeypatch, 101.9)
+        assert check_process_identity(1234, create_time=100.0) is True
+
+    def test_create_time_outside_tolerance(self, alive, monkeypatch):
+        self._create_time(monkeypatch, 102.0)
+        assert check_process_identity(1234, create_time=100.0) is False
+
+    def test_unreadable_create_time_is_not_ours(self, alive, monkeypatch):
+        self._create_time(monkeypatch, None)
+        assert check_process_identity(1234, create_time=100.0) is False
+
+    def test_legacy_started_at_grace(self, alive, monkeypatch):
+        from datetime import datetime
+
+        started = datetime(2026, 1, 1, 12, 0, 0)
+        self._create_time(monkeypatch, started.timestamp() + 4)
+        assert check_process_identity(1234, started_at="2026-01-01T12:00:00") is True
+        self._create_time(monkeypatch, started.timestamp() + 6)
+        assert check_process_identity(1234, started_at="2026-01-01T12:00:00") is False
+
+    def test_unparseable_started_at_keeps_alive_check(self, alive, monkeypatch):
+        self._create_time(monkeypatch, 100.0)
+        assert check_process_identity(1234, started_at="yesterday") is True
+
+    def test_get_process_create_time_missing_process(self):
+        import psutil
+
+        with patch("mcli.lib.services.health.psutil.Process", side_effect=psutil.NoSuchProcess(1)):
+            assert get_process_create_time(1) is None
+        assert get_process_create_time(None) is None
 
 
 class TestCallableHealth:

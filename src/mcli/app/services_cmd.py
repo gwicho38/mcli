@@ -111,9 +111,9 @@ def start_service(name, command, port, host, service_type, restart_policy, healt
     # Check if already running
     existing_state = load_state(name)
     if existing_state and existing_state.status == "running" and existing_state.pid:
-        from mcli.lib.services.health import check_pid_alive
+        from mcli.lib.services.health import check_service_process
 
-        if check_pid_alive(existing_state.pid):
+        if check_service_process(existing_state):
             console.print(
                 ServiceMessages.SERVICE_ALREADY_RUNNING.format(name=name, pid=existing_state.pid)
             )

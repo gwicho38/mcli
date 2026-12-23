@@ -1,12 +1,17 @@
 """Health check utilities for mcli services."""
 
 import importlib
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
 
 import psutil
 import requests
 
-from mcli.lib.constants import ServiceDefaults
+from mcli.lib.constants import DateFormats, ServiceDefaults
 from mcli.lib.logger.logger import get_logger
+
+if TYPE_CHECKING:
+    from mcli.lib.services.state import ServiceState
 
 logger = get_logger(__name__)
 
@@ -71,3 +76,66 @@ def check_pid_alive(pid: int) -> bool:
         return psutil.pid_exists(pid) and psutil.Process(pid).status() != "zombie"
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         return False
+
+
+def get_process_create_time(pid: Optional[int]) -> Optional[float]:
+    """Return the psutil creation time of *pid*, or None if it cannot be read."""
+    if pid is None:
+        return None
+    try:
+        return psutil.Process(pid).create_time()
+    except psutil.Error:
+        return None
+
+
+def check_process_identity(
+    pid: Optional[int],
+    create_time: Optional[float] = None,
+    started_at: Optional[str] = None,
+) -> bool:
+    """Check that *pid* is alive and is still the process mcli started.
+
+    An operating system reuses PIDs, so a live PID alone does not prove identity.
+    With a recorded *create_time*, the live process must have the same creation time
+    within ``ServiceDefaults.CREATE_TIME_TOLERANCE`` seconds. A state written before
+    create_time was recorded has only *started_at*: a process created more than
+    ``ServiceDefaults.LEGACY_START_GRACE`` seconds after it is a different process.
+    With neither, this is the plain alive check.
+
+    Args:
+        pid: Process ID to check.
+        create_time: psutil create_time() recorded when the service started.
+        started_at: Wall-clock start time (``DateFormats.ISO_8601``, local time).
+
+    Returns:
+        True if the process is alive and matches the recorded identity.
+    """
+    if not check_pid_alive(pid):
+        return False
+    if create_time is None and not started_at:
+        return True
+
+    actual = get_process_create_time(pid)
+    if actual is None:
+        return False
+    if create_time is not None:
+        return abs(actual - create_time) < ServiceDefaults.CREATE_TIME_TOLERANCE
+
+    try:
+        started = datetime.strptime(started_at, DateFormats.ISO_8601).timestamp()
+    except (TypeError, ValueError):
+        return True
+    return actual <= started + ServiceDefaults.LEGACY_START_GRACE
+
+
+def check_service_process(state: Optional["ServiceState"], pid: Optional[int] = None) -> bool:
+    """Check that *pid* (default ``state.pid``) is alive and is the process in *state*.
+
+    The recorded identity (create time, start time) applies only when *state* tracks
+    the same PID; otherwise only liveness can be checked.
+    """
+    if pid is None:
+        pid = state.pid if state else None
+    if state is None or state.pid != pid:
+        return check_process_identity(pid)
+    return check_process_identity(pid, state.create_time, state.started_at)

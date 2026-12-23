@@ -17,7 +17,11 @@ from mcli.lib.constants import DateFormats, ServiceDefaults
 from mcli.lib.logger.logger import get_logger
 from mcli.lib.paths import get_services_logs_dir, get_services_pids_dir
 from mcli.lib.services.config import ServiceConfig
-from mcli.lib.services.health import check_http_health, check_pid_alive
+from mcli.lib.services.health import (
+    check_http_health,
+    check_service_process,
+    get_process_create_time,
+)
 from mcli.lib.services.state import ServiceState, list_states, load_state, remove_state, save_state
 
 logger = get_logger(__name__)
@@ -77,7 +81,7 @@ class ServiceManager:
 
         # Check if already running
         existing_pid = self._read_pid(name)
-        if existing_pid and check_pid_alive(existing_pid):
+        if existing_pid and check_service_process(load_state(name), existing_pid):
             logger.warning(f"Service {name} already running with PID {existing_pid}")
             return None
 
@@ -120,6 +124,7 @@ class ServiceManager:
                 status="running",
                 pid=pid,
                 started_at=now,
+                create_time=get_process_create_time(pid),
                 config={
                     "service_type": config.service_type,
                     "restart_policy": config.restart_policy,
@@ -148,10 +153,10 @@ class ServiceManager:
     def stop_service(self, name: str, timeout: int = ServiceDefaults.GRACEFUL_TIMEOUT) -> bool:
         """Stop a running service gracefully."""
         pid = self._read_pid(name)
-        if not pid or not check_pid_alive(pid):
-            # Clean up stale state
+        state = load_state(name)
+        if not pid or not check_service_process(state, pid):
+            # Clean up stale state; a reused PID belongs to another process: signal nothing
             self._remove_pid(name)
-            state = load_state(name)
             if state:
                 state.status = "stopped"
                 state.pid = None
@@ -203,7 +208,7 @@ class ServiceManager:
 
         # Verify the PID is still alive
         if state.status == "running" and state.pid:
-            if not check_pid_alive(state.pid):
+            if not check_service_process(state):
                 state.status = "stopped"
                 state.stopped_at = datetime.now().strftime(DateFormats.ISO_8601)
                 state.pid = None
@@ -263,7 +268,7 @@ class ServiceManager:
         count = 0
         for state in list_states():
             if state.status == "running" and state.pid:
-                if not check_pid_alive(state.pid):
+                if not check_service_process(state):
                     state.status = "stopped"
                     state.pid = None
                     state.stopped_at = datetime.now().strftime(DateFormats.ISO_8601)
@@ -342,7 +347,7 @@ class ServiceManager:
             result = check_http_health(host, port, health_check)
         else:
             # PID-based check as fallback
-            result = check_pid_alive(state.pid) if state.pid else False
+            result = check_service_process(state) if state.pid else False
 
         # Update state
         now = datetime.now().strftime(DateFormats.ISO_8601)
