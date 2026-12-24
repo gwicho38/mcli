@@ -1024,6 +1024,10 @@ class ServiceMessages:
     SERVICE_STOPPED = "[green]Service '{name}' stopped[/green]"
     SERVICE_RESTARTED = "[green]Service '{name}' restarted (PID {pid})[/green]"
     SERVICE_ALREADY_RUNNING = "[yellow]Service '{name}' is already running (PID {pid})[/yellow]"
+    SERVICE_RESTARTING = (
+        "[yellow]Service '{name}' is waiting to restart. "
+        "To start it now, run 'mcli services restart {name}'[/yellow]"
+    )
     SERVICE_NOT_RUNNING = "[yellow]Service '{name}' is not running[/yellow]"
     SERVICE_NOT_FOUND = "[red]Service '{name}' not found[/red]"
     SERVICE_FAILED_START = "[red]Failed to start service '{name}': {error}[/red]"
@@ -1046,6 +1050,17 @@ class ServiceMessages:
     )
     SUPERVISOR_STARTED = "[dim]Supervisor started for '{name}' (policy: {policy})[/dim]"
     SUPERVISOR_STOPPED = "[dim]Supervisor stopped for '{name}'[/dim]"
+    SUPERVISOR_PID = "PID {pid}"
+    SUPERVISOR_NOT_RUNNING = "[red]not running[/red]"
+
+    # Log file entries
+    LOG_STARTED = "Started service {name} with PID {pid}"
+    LOG_ALREADY_RUNNING = "Service {name} already running"
+    LOG_NOT_RESTARTING = "Service {name} exited with code {code}; not restarting"
+    LOG_RESTARTING = "Service {name} exited with code {code}; restarting (attempt {attempt}/{max})"
+    LOG_MAX_RESTARTS = "Service {name} exceeded max restarts ({max}) in {window}s"
+    LOG_SUPERVISOR_FAILED = "Supervisor did not start service {name}: {error}"
+    LOG_SUPERVISOR_STUCK = "Could not stop the supervisor for {name}: {error}"
 
     # List / Info
     NO_SERVICES = "[dim]No services registered[/dim]"

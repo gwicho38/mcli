@@ -1,128 +1,142 @@
 """Restart policy supervisor for mcli services.
 
-Monitors services with restart policies and automatically restarts them
-when they die unexpectedly.
+``mcli services start --restart on-failure|always`` runs this module as a detached
+process (``python -m mcli.lib.services.supervisor NAME``). It starts the service as its
+own child, waits for the exit code and applies the restart policy, so it keeps working
+after the CLI process ends.
+
+The service config arrives as JSON on stdin, because ``ps`` shows a command line and the
+config can hold secrets in ``env``. One JSON line on stdout tells the CLI the child PID.
 """
 
-import threading
+import json
+import os
+import sys
 import time
-from collections import defaultdict
-from typing import Dict
+from typing import Callable, Optional
 
-from mcli.lib.constants import ServiceDefaults
+from mcli.lib.constants import EnvVars, ServiceDefaults, ServiceMessages
 from mcli.lib.logger.logger import get_logger
 from mcli.lib.services.config import ServiceConfig
-from mcli.lib.services.health import check_service_process
-from mcli.lib.services.state import load_state, save_state
+from mcli.lib.services.manager import ServiceManager
+from mcli.lib.services.state import ServiceState, load_state
 
 logger = get_logger(__name__)
 
 
-class ServiceSupervisor:
-    """Daemon thread that monitors services and applies restart policies."""
+def should_restart(policy: str, exit_code: Optional[int]) -> bool:
+    """Apply the restart policy. *exit_code* is None when the command did not start."""
+    if policy == ServiceDefaults.RESTART_ALWAYS:
+        return True
+    return policy == ServiceDefaults.RESTART_ON_FAILURE and exit_code != 0
 
-    def __init__(self, manager):
-        self._manager = manager
-        self._threads: dict[str, threading.Thread] = {}
-        self._stop_events: dict[str, threading.Event] = {}
-        self._restart_times: dict[str, list] = defaultdict(list)
 
-    def start_supervisor(self, config: ServiceConfig) -> None:
-        """Start a supervisor thread for a service."""
-        name = config.name
-        if name in self._threads and self._threads[name].is_alive():
-            logger.debug(f"Supervisor already running for {name}")
-            return
+def restart_delay() -> float:
+    """Seconds to wait before a restart."""
+    try:
+        delay = float(os.environ.get(EnvVars.MCLI_SERVICE_RESTART_DELAY, ""))
+    except ValueError:
+        return ServiceDefaults.RESTART_DELAY
+    return delay if delay >= 0 else ServiceDefaults.RESTART_DELAY
 
-        if config.restart_policy == "never":
-            return
 
-        stop_event = threading.Event()
-        self._stop_events[name] = stop_event
+def _owned(state: Optional[ServiceState]) -> bool:
+    """Check that this process is still the recorded supervisor."""
+    return state is not None and state.supervisor_pid == os.getpid()
 
-        thread = threading.Thread(
-            target=self._supervisor_loop,
-            args=(config, stop_event),
-            daemon=True,
-            name=f"supervisor-{name}",
-        )
-        thread.start()
-        self._threads[name] = thread
-        logger.info(f"Supervisor started for {name} (policy: {config.restart_policy})")
 
-    def stop_supervisor(self, name: str) -> None:
-        """Stop the supervisor thread for a service."""
-        event = self._stop_events.pop(name, None)
-        if event:
-            event.set()
+def supervise(config: ServiceConfig, on_started: Callable[[Optional[int]], None]) -> None:
+    """Start the service, then restart it until the policy or the restart limit ends it.
 
-        thread = self._threads.pop(name, None)
-        if thread and thread.is_alive():
-            thread.join(timeout=5)
+    Every spawn and state change happens under the service lock. ``stop`` takes the same
+    lock before it kills this process, so it never misses a child that was just started.
 
-        self._restart_times.pop(name, None)
-        logger.info(f"Supervisor stopped for {name}")
+    Args:
+        config: The service to run.
+        on_started: Called once with the first child PID, or None if nothing was started.
+    """
+    name = config.name
+    manager = ServiceManager()
 
-    def _supervisor_loop(self, config: ServiceConfig, stop_event: threading.Event) -> None:
-        """Main supervisor loop."""
-        name = config.name
-
-        while not stop_event.is_set():
-            stop_event.wait(timeout=ServiceDefaults.HEALTH_CHECK_INTERVAL)
-            if stop_event.is_set():
-                break
-
+    with manager.lock(name):
+        process = None if manager.is_active(name) else manager.spawn(config, supervised=True)
+        if process is None:
             state = load_state(name)
-            if not state or state.status != "running":
-                continue
+            if state is not None and _owned(state):
+                manager.mark_exited(state, "failed")
+    on_started(process.pid if process else None)
+    if process is None:
+        return
 
-            pid = state.pid
-            if pid and check_service_process(state):
-                continue
+    restart_count = 0
+    restart_times: list[float] = []
+    while True:
+        exit_code = process.wait() if process else None
 
-            # Process died — check restart policy
-            should_restart = False
-            if config.restart_policy == "always":
-                should_restart = True
-            elif config.restart_policy == "on-failure":
-                should_restart = True
+        with manager.lock(name):
+            state = load_state(name)
+            if state is None or not _owned(state):
+                return
+            if not should_restart(config.restart_policy, exit_code):
+                logger.info(ServiceMessages.LOG_NOT_RESTARTING.format(name=name, code=exit_code))
+                manager.mark_exited(state, "stopped")
+                return
 
-            if not should_restart:
-                continue
-
-            # Check restart window
-            now = time.time()
+            now = time.monotonic()
             window = ServiceDefaults.RESTART_WINDOW
-            self._restart_times[name] = [t for t in self._restart_times[name] if now - t < window]
-
-            if len(self._restart_times[name]) >= ServiceDefaults.MAX_RESTART_ATTEMPTS:
+            restart_times = [t for t in restart_times if now - t < window]
+            if len(restart_times) >= ServiceDefaults.MAX_RESTART_ATTEMPTS:
                 logger.error(
-                    f"Service {name} exceeded max restarts "
-                    f"({ServiceDefaults.MAX_RESTART_ATTEMPTS}) in {window}s"
+                    ServiceMessages.LOG_MAX_RESTARTS.format(
+                        name=name, max=ServiceDefaults.MAX_RESTART_ATTEMPTS, window=window
+                    )
                 )
-                state.status = "failed"
-                save_state(state)
-                break
+                manager.mark_exited(state, "failed")
+                return
+            restart_times.append(now)
+            manager.mark_exited(state, "restarting")
 
-            # Restart with delay
-            self._restart_times[name].append(now)
-            attempt = len(self._restart_times[name])
-            logger.info(
-                f"Restarting {name} (attempt {attempt}/{ServiceDefaults.MAX_RESTART_ATTEMPTS})"
+        logger.info(
+            ServiceMessages.LOG_RESTARTING.format(
+                name=name,
+                code=exit_code,
+                attempt=len(restart_times),
+                max=ServiceDefaults.MAX_RESTART_ATTEMPTS,
             )
+        )
+        time.sleep(restart_delay())
 
-            time.sleep(ServiceDefaults.RESTART_DELAY)
+        with manager.lock(name):
+            if not _owned(load_state(name)):
+                return
+            process = manager.spawn(config, supervised=True, restart_count=restart_count + 1)
+            if process:
+                restart_count += 1
 
-            new_pid = self._manager.start_service(config)
-            if new_pid:
-                state = load_state(name)
-                if state:
-                    state.restart_count += 1
-                    save_state(state)
-            else:
-                logger.error(f"Failed to restart service {name}")
 
-    def stop_all(self) -> None:
-        """Stop all supervisor threads."""
-        for name in list(self._stop_events.keys()):
-            self.stop_supervisor(name)
+def main() -> None:
+    """Process entry point. See the module docstring for the protocol."""
+    request = json.loads(sys.stdin.buffer.read())
+    os.chdir(request["cwd"])
+
+    # Keep a private copy of the reply pipe, then point stdin and stdout at the null
+    # device: neither this process nor the service may hold the caller's pipes open.
+    reply_fd = os.dup(1)
+    null_fd = os.open(os.devnull, os.O_RDWR)
+    os.dup2(null_fd, 0)
+    os.dup2(null_fd, 1)
+    os.close(null_fd)
+
+    def reply(pid: Optional[int]) -> None:
+        try:
+            os.write(reply_fd, json.dumps({"pid": pid}).encode() + b"\n")
+        except OSError:
+            pass  # The CLI was interrupted; the state file has the PID
+        finally:
+            os.close(reply_fd)
+
+    supervise(ServiceConfig(**request["config"]), reply)
+
+
+if __name__ == "__main__":
+    main()

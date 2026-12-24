@@ -140,3 +140,10 @@ def check_service_process(state: Optional["ServiceState"], pid: Optional[int] = 
     if pid is None:
         pid = state.pid
     return check_process_identity(pid, state.create_time, state.started_at)
+
+
+def check_supervisor_process(state: Optional["ServiceState"]) -> bool:
+    """Check that the supervisor recorded in *state* is alive and is still that process."""
+    if state is None or state.supervisor_pid is None or state.supervisor_create_time is None:
+        return False
+    return check_process_identity(state.supervisor_pid, state.supervisor_create_time)

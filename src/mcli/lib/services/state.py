@@ -4,6 +4,8 @@ Stores per-service state as JSON files in ~/.mcli/services/state/<name>.json.
 """
 
 import json
+import os
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -19,7 +21,7 @@ class ServiceState:
     """Persistent state for a managed service."""
 
     name: str
-    status: str = "stopped"  # stopped | running | failed | unknown
+    status: str = "stopped"  # stopped | running | restarting | failed | unknown
     pid: Optional[int] = None
     started_at: Optional[str] = None
     stopped_at: Optional[str] = None
@@ -28,6 +30,8 @@ class ServiceState:
     health_status: Optional[str] = None  # healthy | unhealthy | unknown
     config: Optional[dict] = field(default_factory=dict)
     create_time: Optional[float] = None  # psutil create_time() of the started process
+    supervisor_pid: Optional[int] = None  # Set only while a restart policy is applied
+    supervisor_create_time: Optional[float] = None
 
 
 def _state_path(name: str) -> Path:
@@ -49,12 +53,29 @@ def load_state(name: str) -> Optional[ServiceState]:
         return None
 
 
+def _replace(source: Path, target: Path, attempts: int = 10) -> None:
+    """Move *source* over *target*. Windows refuses while a reader has *target* open."""
+    for remaining in reversed(range(attempts)):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if not remaining:
+                raise
+            time.sleep(0.05)
+
+
 def save_state(state: ServiceState) -> bool:
-    """Save service state to disk."""
+    """Save service state to disk.
+
+    The replace is atomic: the supervisor writes while other mcli processes read.
+    """
     path = _state_path(state.name)
     try:
-        with open(path, "w") as f:
+        tmp_path = path.with_suffix(".tmp")
+        with open(tmp_path, "w") as f:
             json.dump(asdict(state), f, indent=2)
+        _replace(tmp_path, path)
         return True
     except Exception as e:
         logger.error(f"Failed to save state for {state.name}: {e}")
