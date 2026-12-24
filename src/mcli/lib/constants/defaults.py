@@ -203,6 +203,8 @@ class ActEvent:
     PATH_FLAG = "--eventpath"
     TEMP_DIR_PREFIX = "mcli-ci-event-"
     REPO_URL = "https://github.com/{slug}"
+    # actrc flags with which a user sets the event payload themselves.
+    USER_FLAGS_PATTERN = r"\s*(?:-e|--(?:eventpath|input|input-file)(?:[\s=]|$))"
 
 
 class NativeGateProbe:

@@ -20,6 +20,7 @@ class DirNames:
     WORKFLOWS = "workflows"
     LOCAL = ".local"
     CONFIG_DIR = ".config"
+    MACOS_CONFIG_DIR = "Library/Application Support"
     REPOS = "repos"
     MCLI_COMMANDS = "mcli-commands"
     VENV = "venv"
@@ -71,6 +72,9 @@ class FileNames:
     IPFS_DAEMON_PID = "ipfs-daemon.pid"
     COMMANDS_JSON = "commands.json"
     ACT_EVENT_JSON = "event.json"
+    ACT_INPUT = ".input"
+    ACT_RC = ".actrc"
+    ACT_USER_RC = "act/actrc"  # below the user's config directory
 
 
 class PathPatterns:

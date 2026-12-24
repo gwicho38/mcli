@@ -16,7 +16,14 @@ from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 
-from mcli.lib.constants import ActEvent, ActOutputMarkers, FileNames, NativeGateProbe
+from mcli.lib.constants import (
+    ActEvent,
+    ActOutputMarkers,
+    DirNames,
+    EnvVars,
+    FileNames,
+    NativeGateProbe,
+)
 from mcli.workflow.ci.act_lock import LOCK_TIMEOUT_ENV, act_lock, resolve_timeout
 
 # Docker Hub returns these when the unauthenticated image-pull rate limit is hit.
@@ -276,16 +283,51 @@ def _parse_job_ids(listing: str) -> list[str]:
     return job_ids
 
 
+def _act_config_files() -> list[Path]:
+    """The actrc files act reads (cmd/root.go, configLocations).
+
+    The per-user directory depends on the platform; a missing file is harmless,
+    so every candidate is listed.
+    """
+    home = Path.home()
+    config_dirs = [home / DirNames.CONFIG_DIR, home / DirNames.MACOS_CONFIG_DIR]
+    for variable in (EnvVars.XDG_CONFIG_HOME, EnvVars.LOCALAPPDATA):
+        if value := os.getenv(variable):
+            config_dirs.append(Path(value))
+    return [
+        *(d / FileNames.ACT_USER_RC for d in config_dirs),
+        home / FileNames.ACT_RC,
+        Path(FileNames.ACT_RC),
+    ]
+
+
+def _user_sets_event() -> bool:
+    """True if the user gives act an event file or inputs.
+
+    Our `--eventpath` would override the first and make act ignore the second.
+    """
+    if Path(FileNames.ACT_INPUT).is_file():
+        return True
+    return any(
+        re.match(ActEvent.USER_FLAGS_PATTERN, line)
+        for path in _act_config_files()
+        if path.is_file()
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+
+
 @contextmanager
 def _event_file(repo_slug: str | None) -> Iterator[str | None]:
-    """Path of a temporary event payload for act, or None without a GitHub repo.
+    """Path of a temporary event payload for act.
+
+    None without a GitHub repo, or when the user configured the event themselves.
 
     Without `--eventpath` act gives every action the payload `{}`, so an action
     that reads `repository.owner` crashes (gitleaks-action@v2, #233). act does not
     merge the file with anything. It holds only what the git remote proves: a PR
     number or commit list is unknown here and must not be invented.
     """
-    if not repo_slug:
+    if not repo_slug or _user_sets_event():
         yield None
         return
     owner, name = repo_slug.split("/", 1)

@@ -726,6 +726,9 @@ class TestEventPayload:
         workflows.mkdir(parents=True)
         (workflows / "secret-scan.yml").write_text("on:\n  workflow_dispatch:\n")
         monkeypatch.chdir(tmp_path)
+        # Keep the developer's own act config out of the test.
+        monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
 
     def _preflight(self, slug, results):
         """Run preflight with a fake act; return (result, [(command, payload)])."""
@@ -792,3 +795,29 @@ class TestEventPayload:
             self._preflight("owner/repo", [KeyboardInterrupt()])
         assert len(self.paths) == 1
         assert not self.paths[0].parent.exists()
+
+    @pytest.mark.parametrize("line", ["-e my.json", "--eventpath=my.json", "--input suite=full"])
+    def test_actrc_event_settings_are_not_overridden(self, line):
+        """A command-line --eventpath beats .actrc and drops every input."""
+        Path(".actrc").write_text(f"-P self-hosted=-self-hosted\n{line}\n")
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert "--eventpath" not in calls[0][0]
+
+    def test_input_file_is_not_overridden(self):
+        """act ignores `.input` when it gets --eventpath (runner.go, configure)."""
+        Path(".input").write_text("suite=full\n")
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert "--eventpath" not in calls[0][0]
+
+    def test_user_level_actrc_event_settings_are_not_overridden(self, tmp_path, monkeypatch):
+        config = tmp_path / "xdg" / "act"
+        config.mkdir(parents=True)
+        (config / "actrc").write_text("--eventpath /tmp/my.json\n")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert "--eventpath" not in calls[0][0]
+
+    def test_unrelated_actrc_flags_keep_the_payload(self):
+        Path(".actrc").write_text("# -e in a comment\n--env A=b\n--env-file x\n")
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert [payload for _, payload in calls] == [{"repository": self._REPOSITORY}]
