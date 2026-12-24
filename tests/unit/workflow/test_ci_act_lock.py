@@ -101,7 +101,7 @@ class TestSerialisedPreflight:
         peak = 0
         guard = threading.Lock()
 
-        def fake_run_act(event="pull_request"):
+        def fake_run_act(event="pull_request", repo_slug=None):
             nonlocal live, peak
             with guard:
                 live += 1

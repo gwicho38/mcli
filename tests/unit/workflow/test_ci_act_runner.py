@@ -1,8 +1,10 @@
 """Unit tests for ci.act_runner."""
 
+import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -704,3 +706,118 @@ class TestRunnerNeutralCliOutcomes:
         assert "Local CI gate failed" in result.output
         assert "act failed" not in result.output
         run.assert_not_called()
+
+
+class TestEventPayload:
+    """act gives actions the payload `{}` unless it gets --eventpath, so
+    gitleaks-action@v2 crashed on `eventJSON.repository.owner.login` (#233)."""
+
+    _NO_STAGES = "Error: Could not find any stages to run."
+    _REPOSITORY = {
+        "name": "repo",
+        "full_name": "owner/repo",
+        "html_url": "https://github.com/owner/repo",
+        "owner": {"login": "owner"},
+    }
+
+    @pytest.fixture(autouse=True)
+    def _repo(self, tmp_path, monkeypatch):
+        workflows = tmp_path / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "secret-scan.yml").write_text("on:\n  workflow_dispatch:\n")
+        monkeypatch.chdir(tmp_path)
+        # Keep the developer's own act config out of the test.
+        monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
+
+    def _preflight(self, slug, results):
+        """Run preflight with a fake act; return (result, [(command, payload)])."""
+        pending = iter(results)
+        calls = []
+        self.paths = []
+
+        def fake_act(cmd, **_kwargs):
+            payload = None
+            if "--eventpath" in cmd:
+                path = Path(cmd[cmd.index("--eventpath") + 1])
+                self.paths.append(path)
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            calls.append((cmd, payload))
+            outcome = next(pending)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        with (
+            patch("mcli.workflow.ci.act_runner.native_gate_available", return_value=False),
+            patch("mcli.workflow.ci.act_runner.probe", return_value=True),
+            patch("mcli.workflow.ci.act_runner.act_lock") as lock,
+            patch("mcli.workflow.ci.act_runner.list_jobs", return_value=["scan"]),
+            patch("mcli.workflow.ci.act_runner.time.sleep"),
+            patch("subprocess.run", side_effect=fake_act),
+        ):
+            lock.return_value.__enter__.return_value = True
+            lock.return_value.__exit__.return_value = False
+            return preflight(slug), calls
+
+    def test_pull_request_payload_names_the_repository(self):
+        result, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert result == PreflightResult.PASS
+        # Equality, not a subset: no invented PR number, SHA or commit list.
+        assert [payload for _, payload in calls] == [{"repository": self._REPOSITORY}]
+
+    def test_dispatch_fallback_payload_names_the_repository(self):
+        result, calls = self._preflight(
+            "owner/repo", [_cp(1, stdout=self._NO_STAGES), _cp(0, stdout=_JOB_OK)]
+        )
+        assert result == PreflightResult.PASS
+        assert [cmd[1] for cmd, _ in calls] == ["pull_request", "workflow_dispatch"]
+        assert [payload for _, payload in calls] == [{"repository": self._REPOSITORY}] * 2
+
+    def test_payload_survives_a_rate_limit_retry(self):
+        limited = _cp(1, stdout="toomanyrequests: pull rate limit")
+        result, calls = self._preflight("owner/repo", [limited, _cp(0, stdout=_JOB_OK)])
+        assert result == PreflightResult.PASS
+        assert [payload for _, payload in calls] == [{"repository": self._REPOSITORY}] * 2
+
+    def test_no_github_remote_passes_no_event_file(self):
+        _, calls = self._preflight(None, [_cp(1, stdout=self._NO_STAGES), _cp(0, stdout=_JOB_OK)])
+        assert len(calls) == 2
+        assert all("--eventpath" not in cmd for cmd, _ in calls)
+
+    def test_event_file_is_removed_after_the_run(self):
+        self._preflight("owner/repo", [_cp(1)])
+        assert len(self.paths) == 1
+        assert not self.paths[0].parent.exists()
+
+    def test_event_file_is_removed_when_act_is_interrupted(self):
+        with pytest.raises(KeyboardInterrupt):
+            self._preflight("owner/repo", [KeyboardInterrupt()])
+        assert len(self.paths) == 1
+        assert not self.paths[0].parent.exists()
+
+    @pytest.mark.parametrize("line", ["-e my.json", "--eventpath=my.json", "--input suite=full"])
+    def test_actrc_event_settings_are_not_overridden(self, line):
+        """A command-line --eventpath beats .actrc and drops every input."""
+        Path(".actrc").write_text(f"-P self-hosted=-self-hosted\n{line}\n")
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert "--eventpath" not in calls[0][0]
+
+    def test_input_file_is_not_overridden(self):
+        """act ignores `.input` when it gets --eventpath (runner.go, configure)."""
+        Path(".input").write_text("suite=full\n")
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert "--eventpath" not in calls[0][0]
+
+    def test_user_level_actrc_event_settings_are_not_overridden(self, tmp_path, monkeypatch):
+        config = tmp_path / "xdg" / "act"
+        config.mkdir(parents=True)
+        (config / "actrc").write_text("--eventpath /tmp/my.json\n")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert "--eventpath" not in calls[0][0]
+
+    def test_unrelated_actrc_flags_keep_the_payload(self):
+        Path(".actrc").write_text("# -e in a comment\n--env A=b\n--env-file x\n")
+        _, calls = self._preflight("owner/repo", [_cp(0, stdout=_JOB_OK)])
+        assert [payload for _, payload in calls] == [{"repository": self._REPOSITORY}]

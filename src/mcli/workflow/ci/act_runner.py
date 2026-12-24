@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 
-from mcli.lib.constants import ActOutputMarkers, NativeGateProbe
+from mcli.lib.constants import (
+    ActEvent,
+    ActOutputMarkers,
+    DirNames,
+    EnvVars,
+    FileNames,
+    NativeGateProbe,
+)
 from mcli.workflow.ci.act_lock import LOCK_TIMEOUT_ENV, act_lock, resolve_timeout
 
 # Docker Hub returns these when the unauthenticated image-pull rate limit is hit.
@@ -272,13 +283,78 @@ def _parse_job_ids(listing: str) -> list[str]:
     return job_ids
 
 
+def _act_config_files() -> list[Path]:
+    """The actrc files act reads (cmd/root.go, configLocations).
+
+    The per-user directory depends on the platform; a missing file is harmless,
+    so every candidate is listed.
+    """
+    home = Path.home()
+    config_dirs = [home / DirNames.CONFIG_DIR, home / DirNames.MACOS_CONFIG_DIR]
+    for variable in (EnvVars.XDG_CONFIG_HOME, EnvVars.LOCALAPPDATA):
+        if value := os.getenv(variable):
+            config_dirs.append(Path(value))
+    return [
+        *(d / FileNames.ACT_USER_RC for d in config_dirs),
+        home / FileNames.ACT_RC,
+        Path(FileNames.ACT_RC),
+    ]
+
+
+def _user_sets_event() -> bool:
+    """True if the user gives act an event file or inputs.
+
+    Our `--eventpath` would override the first and make act ignore the second.
+    """
+    if Path(FileNames.ACT_INPUT).is_file():
+        return True
+    return any(
+        re.match(ActEvent.USER_FLAGS_PATTERN, line)
+        for path in _act_config_files()
+        if path.is_file()
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+
+
+@contextmanager
+def _event_file(repo_slug: str | None) -> Iterator[str | None]:
+    """Path of a temporary event payload for act.
+
+    None without a GitHub repo, or when the user configured the event themselves.
+
+    Without `--eventpath` act gives every action the payload `{}`, so an action
+    that reads `repository.owner` crashes (gitleaks-action@v2, #233). act does not
+    merge the file with anything. It holds only what the git remote proves: a PR
+    number or commit list is unknown here and must not be invented.
+    """
+    if not repo_slug or _user_sets_event():
+        yield None
+        return
+    owner, name = repo_slug.split("/", 1)
+    payload = {
+        "repository": {
+            "name": name,
+            "full_name": repo_slug,
+            "html_url": ActEvent.REPO_URL.format(slug=repo_slug),
+            "owner": {"login": owner},
+        }
+    }
+    with tempfile.TemporaryDirectory(prefix=ActEvent.TEMP_DIR_PREFIX) as tmp:
+        path = Path(tmp) / FileNames.ACT_EVENT_JSON
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        yield str(path)
+
+
 def build_act_command(
     event: str,
     workflow: str | None = None,
     job: str | None = None,
     arch: str | None = None,
+    event_path: str | None = None,
 ) -> list[str]:
     cmd = _act_command(event)
+    if event_path is not None:
+        cmd += [ActEvent.PATH_FLAG, event_path]
     if workflow is not None:
         cmd += ["-W", Path(workflow).as_posix()]
     if job is not None:
@@ -355,8 +431,11 @@ def run_act(
     event: str = "pull_request",
     retries: int = _MAX_RETRIES,
     backoff: tuple[int, ...] = _RETRY_BACKOFF,
+    repo_slug: str | None = None,
 ) -> PreflightResult:
     """Run act for `event` and classify the outcome.
+
+    `repo_slug` (owner/name) fills the event payload; see `_event_file`.
 
     - exit 0 with >=1 ``🏁  Job succeeded`` line and no ``Job failed`` -> PASS.
     - exit 0 with no job result line (every job skipped by an ``if:`` or an
@@ -377,8 +456,18 @@ def run_act(
     (i.e. act ran nothing), that is a FAILURE. If no job matched the event and
     no dispatch gate has a job, the result is NOT_VALIDATED — never PASS (#242).
     """
+    with _event_file(repo_slug) as event_path:
+        return _run_gates(event, retries, backoff, event_path)
+
+
+def _run_gates(
+    event: str, retries: int, backoff: tuple[int, ...], event_path: str | None
+) -> PreflightResult:
+    """Run `event`, then the dispatch gates when it matched no job (see `run_act`)."""
     arch = default_container_arch()
-    result, output = _run_with_retries(build_act_command(event, arch=arch), retries, backoff)
+    result, output = _run_with_retries(
+        build_act_command(event, arch=arch, event_path=event_path), retries, backoff
+    )
 
     if result != PreflightResult.NOT_VALIDATED:
         return result
@@ -411,7 +500,13 @@ def run_act(
         )
         for job in jobs:
             result, output = _run_with_retries(
-                build_act_command("workflow_dispatch", workflow=workflow, job=job, arch=arch),
+                build_act_command(
+                    "workflow_dispatch",
+                    workflow=workflow,
+                    job=job,
+                    arch=arch,
+                    event_path=event_path,
+                ),
                 retries,
                 backoff,
             )
@@ -437,13 +532,14 @@ def run_act(
 
 
 def preflight(
-    repo_slug: str, event: str = "pull_request", lock_timeout: float | None = None
+    repo_slug: str | None, event: str = "pull_request", lock_timeout: float | None = None
 ) -> PreflightResult:
     """Primary gate. PASS/FAIL if act can run; UNREACHABLE if act can't start here;
     NOT_VALIDATED if act ran but no job matched (nothing was validated).
 
-    `repo_slug` is accepted for symmetry and future use; the runner fallback is
-    orchestrated by the CLI layer based on runner_status.has_online_runner.
+    `repo_slug` (None without a github.com remote) names the repository in act's
+    event payload; the runner fallback is orchestrated by the CLI layer based on
+    runner_status.has_online_runner.
 
     Prefers a repo-defined native gate (`make ci-native`) over act: it runs the
     same checks on the host toolchain, avoiding act's flaky container emulation.
@@ -471,4 +567,4 @@ def preflight(
                 f"or raise the wait with --lock-timeout / {LOCK_TIMEOUT_ENV}).\n"
             )
             return PreflightResult.UNREACHABLE
-        return run_act(event)
+        return run_act(event, repo_slug=repo_slug)
