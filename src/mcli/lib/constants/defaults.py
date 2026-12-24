@@ -137,11 +137,17 @@ class ServiceDefaults:
     """Service management default values."""
 
     GRACEFUL_TIMEOUT = 10
-    HEALTH_CHECK_INTERVAL = 30
     HEALTH_CHECK_TIMEOUT = 5
+    RESTART_NEVER = "never"
+    RESTART_ON_FAILURE = "on-failure"
+    RESTART_ALWAYS = "always"
     RESTART_DELAY = 2
     MAX_RESTART_ATTEMPTS = 5
     RESTART_WINDOW = 300
+    SUPERVISOR_MODULE = "mcli.lib.services.supervisor"
+    SUPERVISOR_LOG_SUFFIX = ".supervisor.log"
+    SUPERVISOR_START_TIMEOUT = 60
+    SUPERVISOR_STOP_TIMEOUT = 10
     LOG_TAIL_LINES = 50
     DEFAULT_HOST = "127.0.0.1"
     DEFAULT_PORT = 8000

@@ -13,6 +13,7 @@ from rich.table import Table
 
 from mcli.lib.constants import ServiceDefaults, ServiceMessages
 from mcli.lib.services.config import ServiceConfig
+from mcli.lib.services.health import check_service_process, check_supervisor_process
 from mcli.lib.services.manager import ServiceManager
 from mcli.lib.services.state import list_states, load_state, remove_state
 
@@ -35,6 +36,16 @@ def _get_config_from_state(name: str) -> ServiceConfig:
         host=cfg.get("host", ServiceDefaults.DEFAULT_HOST),
         health_check=cfg.get("health_check"),
     )
+
+
+def _print_supervisor_started(config: ServiceConfig) -> None:
+    """Report the supervisor. The manager returns a PID only if the supervisor runs."""
+    if config.restart_policy != ServiceDefaults.RESTART_NEVER:
+        console.print(
+            ServiceMessages.SUPERVISOR_STARTED.format(
+                name=config.name, policy=config.restart_policy
+            )
+        )
 
 
 @click.group(
@@ -70,6 +81,8 @@ def list_services():
             status_display = "[dim]stopped[/dim]"
         elif status == "failed":
             status_display = "[red]failed[/red]"
+        elif status == "restarting":
+            status_display = "[yellow]restarting[/yellow]"
         else:
             status_display = f"[dim]{status}[/dim]"
 
@@ -111,13 +124,14 @@ def start_service(name, command, port, host, service_type, restart_policy, healt
     # Check if already running
     existing_state = load_state(name)
     if existing_state and existing_state.status == "running" and existing_state.pid:
-        from mcli.lib.services.health import check_service_process
-
         if check_service_process(existing_state):
             console.print(
                 ServiceMessages.SERVICE_ALREADY_RUNNING.format(name=name, pid=existing_state.pid)
             )
             return
+    if check_supervisor_process(existing_state):
+        console.print(ServiceMessages.SERVICE_RESTARTING.format(name=name))
+        return
 
     # Build config from args or existing state
     if command:
@@ -150,16 +164,7 @@ def start_service(name, command, port, host, service_type, restart_policy, healt
     pid = manager.start_service(config)
     if pid:
         console.print(ServiceMessages.SERVICE_STARTED.format(name=name, pid=pid))
-
-        # Start supervisor if restart policy is set
-        if config.restart_policy != "never":
-            from mcli.lib.services.supervisor import ServiceSupervisor
-
-            supervisor = ServiceSupervisor(manager)
-            supervisor.start_supervisor(config)
-            console.print(
-                ServiceMessages.SUPERVISOR_STARTED.format(name=name, policy=config.restart_policy)
-            )
+        _print_supervisor_started(config)
     else:
         console.print(ServiceMessages.SERVICE_FAILED_START.format(name=name, error="see logs"))
         sys.exit(1)
@@ -181,7 +186,7 @@ def stop_service(name, timeout):
         console.print(ServiceMessages.SERVICE_NOT_FOUND.format(name=name))
         sys.exit(1)
 
-    if state.status != "running":
+    if state.status != "running" and not check_supervisor_process(state):
         console.print(ServiceMessages.SERVICE_NOT_RUNNING.format(name=name))
         return
 
@@ -209,6 +214,7 @@ def restart_service(name):
     pid = manager.restart_service(config)
     if pid:
         console.print(ServiceMessages.SERVICE_RESTARTED.format(name=name, pid=pid))
+        _print_supervisor_started(config)
     else:
         console.print(ServiceMessages.SERVICE_FAILED_START.format(name=name, error="see logs"))
         sys.exit(1)
@@ -254,6 +260,8 @@ def service_status(name):
         status_display = "[green]running[/green]"
     elif status_val == "failed":
         status_display = "[red]failed[/red]"
+    elif status_val == "restarting":
+        status_display = "[yellow]restarting[/yellow]"
     else:
         status_display = f"[dim]{status_val}[/dim]"
     table.add_row("Status", status_display)
@@ -278,6 +286,16 @@ def service_status(name):
         table.add_row("Type", config["service_type"])
     if config.get("restart_policy"):
         table.add_row("Restart Policy", config["restart_policy"])
+        if config["restart_policy"] != ServiceDefaults.RESTART_NEVER and status_val == "running":
+            supervisor_pid = status.get("supervisor_pid")
+            table.add_row(
+                "Supervisor",
+                (
+                    ServiceMessages.SUPERVISOR_PID.format(pid=supervisor_pid)
+                    if supervisor_pid
+                    else ServiceMessages.SUPERVISOR_NOT_RUNNING
+                ),
+            )
     if config.get("command"):
         table.add_row("Command", config["command"])
 

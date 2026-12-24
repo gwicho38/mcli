@@ -11,11 +11,11 @@ from mcli.lib.services.health import (
     check_pid_alive,
     check_process_identity,
     check_service_process,
+    check_supervisor_process,
 )
 from mcli.lib.services.manager import ServiceManager
 from mcli.lib.services.registry import ServiceRegistry
 from mcli.lib.services.state import ServiceState, list_states, load_state, remove_state, save_state
-from mcli.lib.services.supervisor import ServiceSupervisor
 
 __all__ = [
     "ServiceConfig",
@@ -30,7 +30,7 @@ __all__ = [
     "check_pid_alive",
     "check_process_identity",
     "check_service_process",
+    "check_supervisor_process",
     "ServiceManager",
-    "ServiceSupervisor",
     "ServiceRegistry",
 ]
