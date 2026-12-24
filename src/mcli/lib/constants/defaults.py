@@ -197,6 +197,14 @@ class ActOutputMarkers:
     )
 
 
+class ActEvent:
+    """The event payload `mcli ci preflight` gives act (#233)."""
+
+    PATH_FLAG = "--eventpath"
+    TEMP_DIR_PREFIX = "mcli-ci-event-"
+    REPO_URL = "https://github.com/{slug}"
+
+
 class NativeGateProbe:
     """How `mcli ci preflight` finds a repo's `make ci-native` without running it."""
 

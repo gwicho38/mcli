@@ -21,6 +21,7 @@ from .commands import (
     DefaultIncludedDirs,
 )
 from .defaults import (
+    ActEvent,
     ActOutputMarkers,
     DateFormats,
     Editors,
@@ -116,6 +117,7 @@ __all__ = [
     "ServiceDefaults",
     "IpfsDefaults",
     "ImportDefaults",
+    "ActEvent",
     "ActOutputMarkers",
     "NativeGateProbe",
     # Commands

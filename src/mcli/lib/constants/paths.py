@@ -70,6 +70,7 @@ class FileNames:
     IPFS_SYNC_HISTORY_JSON = "ipfs_sync_history.json"
     IPFS_DAEMON_PID = "ipfs-daemon.pid"
     COMMANDS_JSON = "commands.json"
+    ACT_EVENT_JSON = "event.json"
 
 
 class PathPatterns:
