@@ -5,8 +5,10 @@ PID file tracking and log capture.
 """
 
 import os
+import shlex
 import signal
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -25,6 +27,23 @@ from mcli.lib.services.health import (
 from mcli.lib.services.state import ServiceState, list_states, load_state, remove_state, save_state
 
 logger = get_logger(__name__)
+
+
+def _service_command(config: ServiceConfig) -> str | List[str] | None:
+    """Pass Windows its native command line and split POSIX arguments without a shell."""
+    command = config.command
+    if not command or not command.strip():
+        logger.error(f"No command configured for service {config.name}")
+        return None
+    if os.name == "nt":
+        return command
+    try:
+        return shlex.split(command)
+    except ValueError as exc:
+        message = f"Invalid command for service {config.name}: {exc}"
+        logger.error(message)
+        print(message, file=sys.stderr)
+        return None
 
 
 def _signal_process_group(pid: int, force: bool) -> None:
@@ -85,11 +104,8 @@ class ServiceManager:
             logger.warning(f"Service {name} already running with PID {existing_pid}")
             return None
 
-        # Determine the command to run
-        if config.command:
-            cmd_parts = config.command.split()
-        else:
-            logger.error(f"No command configured for service {name}")
+        cmd_parts = _service_command(config)
+        if cmd_parts is None:
             return None
 
         # Prepare environment
@@ -306,11 +322,10 @@ class ServiceManager:
 
         Returns the exit code of the process.
         """
-        if not config.command:
-            logger.error(f"No command configured for service {config.name}")
+        cmd_parts = _service_command(config)
+        if cmd_parts is None:
             return 1
 
-        cmd_parts = config.command.split()
         env = os.environ.copy()
         if config.env:
             env.update(config.env)

@@ -1,6 +1,8 @@
 """Tests for ServiceManager process lifecycle."""
 
 import os
+import sys
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -64,6 +66,32 @@ class TestServiceManagerStart:
         config = ServiceConfig(name="no-cmd")
         pid = mgr.start_service(config)
         assert pid is None
+
+
+class TestServiceCommand:
+    def test_quoted_arguments_reach_background_service(self, mgr, svc_dirs):
+        command = f'"{sys.executable}" -c "import sys; print(sys.argv[1])" "a path with spaces"'
+        config = ServiceConfig(name="quoted", command=command)
+        assert mgr.start_service(config) is not None
+        output = svc_dirs["logs"] / "quoted.stdout.log"
+        deadline = time.monotonic() + 5
+        while not output.read_text() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert output.read_text().strip() == "a path with spaces"
+
+    def test_quoted_arguments_reach_foreground_service(self, mgr, capfd):
+        command = f'"{sys.executable}" -c "import sys; print(sys.argv[1])" "a path with spaces"'
+        assert mgr.run_foreground(ServiceConfig(name="quoted", command=command)) == 0
+        assert "a path with spaces" in capfd.readouterr().out
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows parses the raw command in the child")
+    @patch("mcli.lib.services.manager.subprocess.Popen")
+    def test_invalid_command_is_not_started(self, popen, mgr):
+        for command in ("echo 'unclosed", "   "):
+            config = ServiceConfig(name="invalid", command=command)
+            assert mgr.start_service(config) is None
+            assert mgr.run_foreground(config) == 1
+        popen.assert_not_called()
 
 
 class TestServiceManagerStop:

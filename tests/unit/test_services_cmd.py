@@ -1,5 +1,6 @@
 """Tests for the services CLI command group."""
 
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -77,6 +78,15 @@ class TestServicesStart:
             with patch("mcli.lib.services.health.check_pid_alive", return_value=True):
                 result = runner.invoke(services, ["start", "running", "-c", "echo hi"])
                 assert "already running" in result.output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows passes the command line to the child")
+@pytest.mark.parametrize("verb", ["start", "run"])
+def test_unbalanced_quotes_report_the_parse_error(verb, runner, svc_dirs):
+    result = runner.invoke(services, [verb, "broken", "-c", "echo 'open"])
+    assert result.exit_code != 0
+    assert "No closing quotation" in result.output
+    assert "Traceback" not in result.output
 
 
 class TestServicesStop:
